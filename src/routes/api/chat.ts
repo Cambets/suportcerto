@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { methodNotAllowed } from "@/lib/seo";
 import { convertToModelMessages, generateText, streamText, type UIMessage } from "ai";
 
 import { createAiProvider } from "@/lib/ai-gateway.server";
 import { searchKnowledge } from "@/lib/knowledge-search.server";
 import { supabaseAdmin, isSupabaseAdminConfigured } from "@/integrations/supabase/client.server";
+import { DEV_ADMIN_ID, devAdminBypassEnabled } from "@/integrations/supabase/dev-admin";
 import { SYSTEM_PROMPT_TEMPLATE, GERAL_SYSTEM_PROMPT_TEMPLATE } from "@/lib/system-prompt";
 import { fetchViabilidadeMarca } from "@/services/infosimples.server";
 import {
@@ -36,6 +38,7 @@ function extractBrand(text: string): string | null {
 export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
+      GET: () => methodNotAllowed("POST"),
       POST: async ({ request }) => {
         const { messages, threadId, mode, visitorId } = (await request.json()) as Body;
         if (!Array.isArray(messages) || !threadId) {
@@ -77,9 +80,12 @@ export const Route = createFileRoute("/api/chat")({
         let userId: string | null = null;
         let isPrivileged = false;
         if (token) {
-          if (token === "admin-local-dev") {
-            userId = "admin-local-dev";
-            isPrivileged = true;
+          if (token === DEV_ADMIN_ID) {
+            // Só no desenvolvimento local com SC_DEV_ADMIN=1; em produção não vale nada.
+            if (devAdminBypassEnabled()) {
+              userId = DEV_ADMIN_ID;
+              isPrivileged = true;
+            }
           } else if (isSupabaseAdminConfigured()) {
             try {
               const { data: userData } = await supabaseAdmin.auth.getUser(token);
@@ -99,7 +105,7 @@ export const Route = createFileRoute("/api/chat")({
           }
         }
 
-        if (visitorId === "admin-local-dev") {
+        if (visitorId === DEV_ADMIN_ID && devAdminBypassEnabled()) {
           isPrivileged = true;
         }
 

@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -7,6 +8,7 @@ import { ChatWindow } from "@/components/chat-window";
 import { getThread } from "@/lib/threads.functions";
 
 export const Route = createFileRoute("/_authenticated/chat/$threadId")({
+  head: () => ({ meta: [{ title: pageTitle("Conversa") }] }),
   component: ChatThreadPage,
 });
 

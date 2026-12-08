@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -65,6 +66,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
+import { isDevAdminVisitor } from "@/integrations/supabase/dev-admin";
 import { checkIsAdmin } from "@/lib/admin.functions";
 import {
   createParameterization,
@@ -87,6 +89,7 @@ import {
 } from "@/components/parametrizacao/board-dashboard";
 
 export const Route = createFileRoute("/_authenticated/parametrizacao")({
+  head: () => ({ meta: [{ title: pageTitle("Parametrização") }] }),
   ssr: false,
   component: ParametrizacaoPage,
 });
@@ -259,13 +262,13 @@ function ParametrizacaoPage() {
     (async () => {
       try {
         const { data } = await supabase.auth.getUser();
-        const hasLocalDev = typeof window !== 'undefined' && localStorage.getItem("visitor_id");
+        const hasLocalDev = isDevAdminVisitor();
         if (!data?.user && !hasLocalDev) {
           return navigate({ to: "/auth", replace: true });
         }
         if (!cancelled) setAuthChecked(true);
       } catch {
-        const hasLocalDev = typeof window !== 'undefined' && localStorage.getItem("visitor_id");
+        const hasLocalDev = isDevAdminVisitor();
         if (hasLocalDev && !cancelled) {
           setAuthChecked(true);
         } else {

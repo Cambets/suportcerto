@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState } from "react";
@@ -15,6 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { isDevAdminVisitor } from "@/integrations/supabase/dev-admin";
 import { checkIsAdmin } from "@/lib/admin.functions";
 import { listUsers, updateUserRole, toggleUserActive, createUser, updateUser, deleteUser } from "@/lib/users.functions";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
@@ -23,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 
 export const Route = createFileRoute("/_authenticated/usuarios")({
+  head: () => ({ meta: [{ title: pageTitle("Usuários") }] }),
   ssr: false,
   component: UsersPage,
 });
@@ -61,7 +64,7 @@ function UsersPage() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const hasLocalDev = typeof window !== "undefined" && localStorage.getItem("visitor_id") === "admin-local-dev";
+      const hasLocalDev = isDevAdminVisitor();
       if (hasLocalDev) {
         setAuthChecked(true);
         return;

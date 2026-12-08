@@ -12,6 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAudioTranscriber } from "@/hooks/use-audio-transcriber";
 import { checkIsAdmin } from "@/lib/admin.functions";
 import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { isDevAdminVisitor } from "@/integrations/supabase/dev-admin";
 
 import {
   Conversation,
@@ -76,7 +77,7 @@ function ChatWindowContent({ threadId, initialMessages = [], onUpdated }: ChatWi
   const [roleChecked, setRoleChecked] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    const hasLocalDev = typeof window !== "undefined" && localStorage.getItem("visitor_id") === "admin-local-dev";
+    const hasLocalDev = isDevAdminVisitor();
     if (hasLocalDev) {
       setCanSeeSuporte(true);
       setRoleChecked(true);
@@ -132,7 +133,7 @@ function ChatWindowContent({ threadId, initialMessages = [], onUpdated }: ChatWi
         visitorId: typeof window !== "undefined" ? localStorage.getItem("visitor_id") || "anonymous" : "anonymous",
       }),
       headers: async (): Promise<Record<string, string>> => {
-        if (typeof window !== "undefined" && localStorage.getItem("visitor_id") === "admin-local-dev") {
+        if (isDevAdminVisitor()) {
           return { Authorization: "Bearer admin-local-dev" };
         }
         if (!isSupabaseConfigured()) {

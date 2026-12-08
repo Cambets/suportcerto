@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { methodNotAllowed } from "@/lib/seo";
 
 function sanitizeKey(val?: string | null): string {
   if (!val) return "";
@@ -8,6 +9,7 @@ function sanitizeKey(val?: string | null): string {
 export const Route = createFileRoute("/api/transcribe")({
   server: {
     handlers: {
+      GET: () => methodNotAllowed("POST"),
       POST: async ({ request }) => {
         try {
           const formData = await request.formData();

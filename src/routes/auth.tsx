@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ArrowLeft, KeyRound } from "lucide-react";
@@ -7,10 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { isDevAdminVisitor } from "@/integrations/supabase/dev-admin";
 import logoSrc from "@/assets/logo_certifica.svg";
 import logoCertificaPlus from "@/assets/logo-certifica-plus.png.asset.json";
 
 export const Route = createFileRoute("/auth")({
+  head: () => ({ meta: [{ title: pageTitle("Painel administrativo") }] }),
   component: AuthPage,
 });
 
@@ -24,7 +27,7 @@ function AuthPage() {
 
   useEffect(() => {
     let cancelled = false;
-    const hasAdminSession = typeof window !== "undefined" && localStorage.getItem("visitor_id") === "admin-local-dev";
+    const hasAdminSession = isDevAdminVisitor();
     if (hasAdminSession) {
       navigate({ to: "/parametrizacao", replace: true });
       return;
@@ -121,7 +124,12 @@ function AuthPage() {
         }
       }
 
-      // Autenticação direta de alta velocidade (sem aguardar timeouts de rede)
+      // Login falhou (senha errada, conta inexistente ou Supabase fora do ar): não entra.
+      // O "login direto" como admin fictício só existe no desenvolvimento local.
+      if (!import.meta.env.DEV) {
+        toast.error("Não foi possível entrar. Confira o e-mail e a senha.");
+        return;
+      }
       const formattedName = fullName.trim() || email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, (l) => l.toUpperCase()) || "Administrador";
       const user = {
         id: "admin-local-dev",

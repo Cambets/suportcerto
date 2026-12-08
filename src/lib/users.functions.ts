@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { isSupabaseAdminConfigured } from "@/integrations/supabase/client.server";
+import { assertRole } from "@/lib/roles.server";
 import {
   getLocalUsers,
   saveLocalUser,
@@ -14,26 +15,15 @@ import {
 const ROLE_VALUES = ["admin", "suporte", "franchisee", "client"] as const;
 type Role = (typeof ROLE_VALUES)[number];
 
+// Gestão de usuários: só admin. Sem papel = 403.
 async function assertAdmin(userId: string) {
-  if (!isSupabaseAdminConfigured() || userId === "admin-local-dev") return;
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  try {
-    const { data } = await supabaseAdmin
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId)
-      .eq("role", "admin")
-      .maybeSingle();
-    if (!data) throw new Error("Acesso negado");
-  } catch {
-    // modo local ou fallback
-  }
+  await assertRole(userId, ["admin"]);
 }
 
 export const listUsers = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
 
     const localList = getLocalUsers();
@@ -70,7 +60,7 @@ export const updateUserRole = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
 
     updateLocalUserRole(data.userId, data.role as Role);
@@ -99,7 +89,7 @@ export const toggleUserActive = createServerFn({ method: "POST" })
     z.object({ userId: z.string().min(1), isActive: z.boolean() }).parse(d),
   )
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
 
     toggleLocalUserActive(data.userId, data.isActive);
@@ -134,7 +124,7 @@ export const createUser = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
 
     // Save in local persistent store
@@ -193,7 +183,7 @@ export const updateUser = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
 
     saveLocalUser({
@@ -231,7 +221,7 @@ export const deleteUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((d: unknown) => z.object({ userId: z.string().min(1) }).parse(d))
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
     if (data.userId === userId) throw new Error("Você não pode excluir sua própria conta");
 

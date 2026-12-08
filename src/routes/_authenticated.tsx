@@ -1,9 +1,11 @@
 import { createFileRoute, Outlet, useNavigate } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useEffect } from "react";
 import { Sidebar } from "@/components/layout/sidebar";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
+  head: () => ({ meta: [{ title: pageTitle("Área do franqueado") }] }),
   component: AuthLayout,
 });
 

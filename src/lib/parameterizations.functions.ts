@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { isSupabaseAdminConfigured } from "@/integrations/supabase/client.server";
+import { assertRole } from "@/lib/roles.server";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -40,32 +41,16 @@ function saveLocalStore(items: any[]) {
   }
 }
 
+// Quadro e certificados: só admin ou suporte. Sem papel = 403 (não há mais liberação automática
+// nem "primeiro usuário vira admin").
 async function assertAdmin(userId: string) {
-  if (!isSupabaseAdminConfigured() || userId === "admin-local-dev") return;
-  try {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data } = await supabaseAdmin
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId)
-      .in("role", ["admin", "suporte"])
-      .maybeSingle();
-
-    if (!data) {
-      const { count } = await supabaseAdmin.from("user_roles").select("*", { count: "exact", head: true });
-      if (count === 0 || count === null) {
-        await supabaseAdmin.from("user_roles").insert({ user_id: userId, role: "admin" });
-      }
-    }
-  } catch {
-    // Modo local / dev ativo
-  }
+  await assertRole(userId, ["admin", "suporte"]);
 }
 
 export const listParameterizations = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
     if (isSupabaseAdminConfigured()) {
       try {
@@ -120,7 +105,7 @@ export const createParameterization = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
     const primary = primaryFromTypes(data.form_types);
     const token = genToken();
@@ -180,7 +165,7 @@ export const updateParameterization = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
     const patch: any = { updated_at: new Date().toISOString() };
     if (data.client_name !== undefined) patch.client_name = data.client_name;
@@ -217,7 +202,7 @@ export const regenerateParameterizationToken = createServerFn({ method: "POST" }
     z.object({ id: z.string().uuid(), reopen: z.boolean().optional() }).parse(d),
   )
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
     const token = genToken();
     const patch: Record<string, unknown> = {
@@ -257,7 +242,7 @@ export const duplicateParameterization = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
     const localStore = getLocalStore();
     let src = localStore.find((r) => r.id === data.id);
@@ -310,7 +295,7 @@ export const deleteParameterization = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
     if (isSupabaseAdminConfigured()) {
       try {
@@ -500,7 +485,7 @@ export const getCertificateDownloadUrl = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ path: z.string().min(3).max(400) }).parse(d))
   .handler(async ({ context, data }) => {
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
     await assertAdmin(userId);
     if (isSupabaseAdminConfigured()) {
       try {

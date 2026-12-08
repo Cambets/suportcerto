@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import logoSrc from "@/assets/logo_certifica.svg";
 import { useThreads } from "@/hooks/use-threads";
 import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { isDevAdminVisitor } from "@/integrations/supabase/dev-admin";
 import { useServerFn } from "@tanstack/react-start";
 import { checkIsAdmin } from "@/lib/admin.functions";
 
@@ -20,7 +21,7 @@ export function Sidebar() {
 
   useEffect(() => {
     let cancelled = false;
-    const hasLocalDev = typeof window !== "undefined" && localStorage.getItem("visitor_id") === "admin-local-dev";
+    const hasLocalDev = isDevAdminVisitor();
     if (hasLocalDev) {
       setIsAdmin(true);
       setIsSuporte(true);

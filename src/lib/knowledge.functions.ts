@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { isSupabaseAdminConfigured } from "@/integrations/supabase/client.server";
+import { assertRole } from "@/lib/roles.server";
 
 export const listKnowledge = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -33,7 +34,8 @@ export const upsertKnowledge = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => upsertSchema.parse(d))
   .handler(async ({ context, data }) => {
     const supabase = context?.supabase || (await import("@/integrations/supabase/client.server")).supabaseAdmin;
-    const userId = context?.userId || "admin-local-dev";
+    const userId = context.userId;
+    await assertRole(userId, ["admin", "suporte"]);
     if (data.id) {
       const { error } = await supabase
         .from("knowledge_entries")
@@ -60,6 +62,7 @@ export const deleteKnowledge = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ context, data }) => {
+    await assertRole(context.userId, ["admin", "suporte"]);
     const supabase = context?.supabase || (await import("@/integrations/supabase/client.server")).supabaseAdmin;
     const { error } = await supabase
       .from("knowledge_entries")

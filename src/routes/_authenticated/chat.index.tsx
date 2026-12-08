@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -8,6 +9,7 @@ import { RefreshCw } from "lucide-react";
 import { createThread } from "@/lib/threads.functions";
 
 export const Route = createFileRoute("/_authenticated/chat/")({
+  head: () => ({ meta: [{ title: pageTitle("Nova conversa") }] }),
   component: ChatIndex,
 });
 

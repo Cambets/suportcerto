@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { DEV_ADMIN_ID, devAdminBypassEnabled } from "@/integrations/supabase/dev-admin";
 
 export interface LocalMessage {
   id: string;
@@ -119,7 +120,11 @@ export function listLocalThreads(visitorId: string): Array<{ id: string; title: 
   ensureLoaded();
   const list: Array<{ id: string; title: string; updated_at: string }> = [];
   for (const t of memoryThreads.values()) {
-    if (!visitorId || t.visitor_id === visitorId || visitorId === "admin-local-dev") {
+    if (
+      !visitorId ||
+      t.visitor_id === visitorId ||
+      (visitorId === DEV_ADMIN_ID && devAdminBypassEnabled())
+    ) {
       // Deduplicar e incluir se tiver mensagens ou se foi criada recentemente
       list.push({
         id: t.id,

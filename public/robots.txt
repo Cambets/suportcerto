@@ -1,0 +1,5 @@
+User-agent: *
+# APIs não são páginas.
+Disallow: /api/
+# Páginas privadas (/p/, área logada, /auth) NÃO são bloqueadas aqui de propósito:
+# elas enviam "noindex" e o buscador precisa acessá-las para ler essa instrução.

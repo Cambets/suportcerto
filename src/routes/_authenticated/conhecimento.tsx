@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { Plus, Search, Book } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import { KnowledgeForm } from "@/components/knowledge/knowledge-form";
 import { useKnowledge } from "@/hooks/use-knowledge";
 
 export const Route = createFileRoute("/_authenticated/conhecimento")({
+  head: () => ({ meta: [{ title: pageTitle("Base de Conhecimento") }] }),
   component: KnowledgePage,
 });
 

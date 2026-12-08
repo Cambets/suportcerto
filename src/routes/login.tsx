@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { UserCheck, ShieldCheck, ArrowRight, RefreshCw, KeyRound, Sparkles } from "lucide-react";
@@ -11,6 +12,7 @@ import logoSrc from "@/assets/logo_certifica.svg";
 import logoCertificaPlus from "@/assets/logo-certifica-plus.png.asset.json";
 
 export const Route = createFileRoute("/login")({
+  head: () => ({ meta: [{ title: pageTitle("Entrar no Portal Certifica+ Suporte") }] }),
   component: UnifiedLoginPage,
 });
 
@@ -116,7 +118,12 @@ function UnifiedLoginPage() {
         }
       }
 
-      // Autenticação direta e instantânea (sem bloqueio de rede)
+      // Login falhou (senha errada, conta inexistente ou Supabase fora do ar): não entra.
+      // O "login direto" como admin fictício só existe no desenvolvimento local.
+      if (!import.meta.env.DEV) {
+        toast.error("Não foi possível entrar. Confira o e-mail e a senha.");
+        return;
+      }
       const cleanName = adminEmail.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, (l) => l.toUpperCase()) || "Administrador";
       const adminUser = {
         id: "admin-local-dev",

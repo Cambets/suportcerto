@@ -3,20 +3,30 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 
 import appCss from "../styles.css?url";
+import { NOINDEX_HEADERS, NOINDEX_META, SITE_DESCRIPTION, SITE_NAME } from "@/lib/seo";
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Assistente Certifica+" },
-      { name: "description", content: "Assistente inteligente para franqueados Certifica+." },
+      { title: SITE_NAME },
+      { name: "description", content: SITE_DESCRIPTION },
+      // Ferramenta corporativa: nenhuma página deve ser indexada.
+      NOINDEX_META,
+      { property: "og:site_name", content: "Certifica+" },
+      { property: "og:type", content: "website" },
+      { property: "og:locale", content: "pt_BR" },
+      { property: "og:title", content: SITE_NAME },
+      { property: "og:description", content: SITE_DESCRIPTION },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
       { rel: "icon", type: "image/png", href: "/favicon.png" },
     ],
   }),
+  // Cabeçalho HTTP X-Robots-Tag em todas as respostas de página (lido antes de qualquer JavaScript).
+  headers: () => NOINDEX_HEADERS,
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: () => (

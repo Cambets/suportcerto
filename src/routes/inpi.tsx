@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useState, useEffect } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { consultarViabilidadeMarca } from "@/services/infosimplesService";
@@ -53,6 +54,7 @@ import jsPDF from "jspdf";
 import Fuse from "fuse.js";
 
 export const Route = createFileRoute("/inpi")({
+  head: () => ({ meta: [{ title: pageTitle("Consulta rápida de viabilidade de marca (INPI)") }] }),
   component: ConsultaINPI,
 });
 

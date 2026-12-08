@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -81,6 +82,7 @@ import { toast } from "sonner";
 
 export const Route = createFileRoute("/p/$token")({
   ssr: false,
+  head: () => ({ meta: [{ title: pageTitle("Formulário de parametrização fiscal") }] }),
   component: PublicForm,
 });
 

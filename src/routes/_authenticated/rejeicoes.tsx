@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { pageTitle } from "@/lib/seo";
 import { useMemo, useState } from "react";
 import {
   GraduationCap,
@@ -32,6 +33,7 @@ import {
 } from "@/data/sefaz-rejeicoes";
 
 export const Route = createFileRoute("/_authenticated/rejeicoes")({
+  head: () => ({ meta: [{ title: pageTitle("Base de Rejeições SEFAZ") }] }),
   component: RejeicoesPage,
 });
 

@@ -1145,7 +1145,13 @@ function PublicForm() {
     return (
       <div className="min-h-screen flex items-center justify-center p-6 bg-muted/20">
         <div className="text-center max-w-md">
-          <h1 className="text-xl font-bold mb-2">Link inválido</h1>
+          <h1 className="text-xl font-bold mb-2">
+            {/finalizado/i.test(error)
+              ? "Formulário já enviado"
+              : /expirado/i.test(error)
+                ? "Link expirado"
+                : "Link inválido"}
+          </h1>
           <p className="text-sm text-muted-foreground">{error}</p>
         </div>
       </div>

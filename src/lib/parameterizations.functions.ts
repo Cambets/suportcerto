@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { setResponseStatus } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { isSupabaseAdminConfigured } from "@/integrations/supabase/client.server";
@@ -309,30 +310,93 @@ export const deleteParameterization = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-// PUBLIC — gated by token only
+// ===== PÚBLICO: link do contador (/p/<token>) =====
+// Sem login: o token é a única credencial. Por isso o servidor valida o token ANTES de devolver ou
+// gravar qualquer dado. Link inexistente, vencido ou de formulário concluído não devolve nada.
+
+const TOKEN_COLUMNS = "id, status, completed_at, token_expires_at, created_at";
+
+type TokenRow = {
+  id: string;
+  status?: string | null;
+  completed_at?: string | null;
+  token_expires_at?: string | null;
+  created_at?: string | null;
+};
+
+/** Motivo para recusar o token, ou null se ele está válido. Na dúvida, recusa. */
+type TokenRejection = { status: number; message: string };
+
+function tokenRejection(row: TokenRow | null | undefined): TokenRejection | null {
+  if (!row) return { status: 404, message: "Link inválido ou não encontrado." };
+  if (row.completed_at || row.status === "concluido") {
+    return {
+      status: 410,
+      message:
+        "Este formulário já foi finalizado e enviado. Solicite um novo link ao time Certifica se precisar alterar algo.",
+    };
+  }
+  // Sem data de validade gravada (registros antigos): vale o prazo padrão a partir da criação.
+  const expiresAt = row.token_expires_at
+    ? Date.parse(row.token_expires_at)
+    : row.created_at
+      ? Date.parse(row.created_at) + TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000
+      : Number.NaN;
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) {
+    return { status: 410, message: "Link expirado. Solicite um novo link ao time Certifica." };
+  }
+  return null;
+}
+
+/** Busca o registro pelo token e recusa (com status HTTP) se não puder ser usado. */
+async function requireUsableToken(token: string): Promise<TokenRow> {
+  let row: TokenRow | null = null;
+  if (isSupabaseAdminConfigured()) {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data, error } = await supabaseAdmin
+      .from("system_parameterizations")
+      .select(TOKEN_COLUMNS)
+      .eq("public_token", token)
+      .maybeSingle();
+    if (error) {
+      setResponseStatus(503);
+      throw new Error("Não foi possível validar o link agora. Tente novamente em instantes.");
+    }
+    row = (data as TokenRow | null) ?? null;
+  } else {
+    row = getLocalStore().find((r) => r.public_token === token) ?? null;
+  }
+  const rejection = tokenRejection(row);
+  if (rejection) {
+    setResponseStatus(rejection.status);
+    throw new Error(rejection.message);
+  }
+  return row as TokenRow;
+}
+
 export const getParameterizationByToken = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ token: z.string().min(10).max(64) }).parse(d))
   .handler(async ({ data }) => {
+    const valid = await requireUsableToken(data.token);
     if (isSupabaseAdminConfigured()) {
-      try {
-        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-        const { data: row, error } = await supabaseAdmin
-          .from("system_parameterizations")
-          .select(
-            "id, client_name, form_type, form_types, status, step_current, form_data, updated_at, token_expires_at, completed_at",
-          )
-          .eq("public_token", data.token)
-          .maybeSingle();
-        if (!error && row) {
-          return { ...(row as any), locked: Boolean((row as any).completed_at) };
-        }
-      } catch {}
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { data: row, error } = await supabaseAdmin
+        .from("system_parameterizations")
+        .select(
+          "id, client_name, form_type, form_types, status, step_current, form_data, updated_at, token_expires_at, completed_at",
+        )
+        .eq("id", valid.id)
+        .maybeSingle();
+      if (error || !row) {
+        setResponseStatus(503);
+        throw new Error(
+          "Não foi possível carregar o formulário agora. Tente novamente em instantes.",
+        );
+      }
+      return { ...row, locked: false };
     }
-
-    const localStore = getLocalStore();
-    const row = localStore.find((r) => r.public_token === data.token);
-    if (!row) throw new Error("Link inválido ou não encontrado");
-    return { ...row, locked: Boolean(row.completed_at) };
+    const row = getLocalStore().find((r) => r.id === valid.id);
+    return { ...row, locked: false };
   });
 
 export const updateParameterizationByToken = createServerFn({ method: "POST" })
@@ -347,6 +411,8 @@ export const updateParameterizationByToken = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data }) => {
+    // Link vencido, inexistente ou de formulário concluído não grava nada.
+    const valid = await requireUsableToken(data.token);
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (data.step_current !== undefined) patch.step_current = data.step_current;
     if (data.form_data !== undefined) patch.form_data = data.form_data as any;
@@ -361,12 +427,12 @@ export const updateParameterizationByToken = createServerFn({ method: "POST" })
         await supabaseAdmin
           .from("system_parameterizations")
           .update(patch as any)
-          .eq("public_token", data.token);
+          .eq("id", valid.id);
       } catch {}
     }
 
     const localStore = getLocalStore();
-    const idx = localStore.findIndex((r) => r.public_token === data.token);
+    const idx = localStore.findIndex((r) => r.id === valid.id);
     if (idx !== -1) {
       localStore[idx] = { ...localStore[idx], ...patch };
       saveLocalStore(localStore);
@@ -388,37 +454,8 @@ export const uploadCertificateByToken = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data }) => {
-    let currentRecord: any = null;
-    if (isSupabaseAdminConfigured()) {
-      try {
-        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-        const { data: current, error: curErr } = await supabaseAdmin
-          .from("system_parameterizations")
-          .select("id, token_expires_at, completed_at")
-          .eq("public_token", data.token)
-          .maybeSingle();
-        if (!curErr && current) {
-          currentRecord = current;
-        }
-      } catch {
-        // noop
-      }
-    }
-
-    if (!currentRecord) {
-      const localStore = getLocalStore();
-      currentRecord = localStore.find((r) => r.public_token === data.token);
-    }
-
-    if (!currentRecord) throw new Error("Link inválido ou expirado");
-
-    const expiresAt = currentRecord.token_expires_at as string | null;
-    if (expiresAt && new Date(expiresAt).getTime() < Date.now()) {
-      throw new Error("Link expirado. Solicite um novo link ao time Certifica.");
-    }
-    if (currentRecord.completed_at) {
-      throw new Error("Este formulário já foi finalizado e assinado.");
-    }
+    // Mesma validação do link: inexistente, vencido ou concluído não recebe arquivo.
+    const currentRecord = await requireUsableToken(data.token);
 
     if (!/\.(pfx|p12)$/i.test(data.file_name)) {
       throw new Error("Formato inválido. Selecione apenas arquivos .pfx ou .p12.");

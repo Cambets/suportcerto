@@ -1,9 +1,14 @@
 const { createClient } = require('@supabase/supabase-js');
 
-const client = createClient(
-  'https://tmbukbepahzrzujnfyhm.supabase.co',
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRtYnVrYmVwYWh6cnp1am5meWhtIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MDA0ODAwNiwiZXhwIjoyMDk1NjI0MDA2fQ.Jg95G_M7oZRZxoydP16WQbMoEogoh-Z3bl1WKkxBEmg'
-);
+// Credenciais SEMPRE pelo ambiente — nunca escreva chaves neste arquivo (o repositório é público).
+// Uso: node --env-file=.env seed-kb.cjs   (atenção: o .env aponta para PRODUÇÃO)
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+  console.error('Defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY no ambiente.');
+  process.exit(1);
+}
+const client = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY);
 
 const entries = [
   {

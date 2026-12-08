@@ -8,8 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
-import logoSrc from "@/assets/logo_certifica.svg";
-import logoCertificaPlus from "@/assets/logo-certifica-plus.png.asset.json";
+import { SyngularWordmark } from "@/components/layout/brand";
 
 export const Route = createFileRoute("/login")({
   head: () => ({ meta: [{ title: pageTitle("Entrar no Portal Certifica+ Suporte") }] }),
@@ -158,17 +157,14 @@ function UnifiedLoginPage() {
   }
 
   return (
-    <div
-      className="flex min-h-screen items-center justify-center bg-cover bg-center bg-no-repeat p-4"
-      style={{ backgroundImage: `url(${logoCertificaPlus.url})` }}
-    >
+    <div className="flex min-h-screen items-center justify-center bg-cover bg-center bg-no-repeat p-4">
       <div className="absolute inset-0 bg-background/85 backdrop-blur-md" />
       <div className="relative z-10 w-full max-w-md space-y-6 animate-in fade-in zoom-in duration-300">
         
         {/* Topo / Logo */}
         <div className="flex flex-col items-center gap-4 text-center">
           <div className="bg-card p-5 rounded-2xl shadow-sm border border-border/50">
-            <img src={logoSrc} alt="Certifica+" className="h-12 w-auto" />
+            <SyngularWordmark className="h-10" />
           </div>
           <div className="space-y-1">
             <h1 className="text-2xl font-bold tracking-tight text-foreground">

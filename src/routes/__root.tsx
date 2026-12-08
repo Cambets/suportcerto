@@ -22,7 +22,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     ],
     links: [
       { rel: "stylesheet", href: appCss },
-      { rel: "icon", type: "image/png", href: "/favicon.png" },
+      // Favicon Syngular: SVG com a palavra "syngular"; .ico para navegadores sem suporte a SVG.
+      { rel: "icon", type: "image/svg+xml", href: "/syngular-favicon.svg" },
+      { rel: "icon", href: "/favicon.ico", sizes: "any" },
     ],
   }),
   // Cabeçalho HTTP X-Robots-Tag em todas as respostas de página (lido antes de qualquer JavaScript).

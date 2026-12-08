@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, FileText, Truck, Upload, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { CnpjInput } from "@/components/parametrizacao/cnpj-input";
+import { LastInvoiceNotice } from "@/components/parametrizacao/concept-help";
 import { useCnpjLookup } from "@/hooks/use-cnpj-lookup";
 import { CFOP_OPTIONS } from "@/lib/fiscal-options";
 
@@ -71,6 +72,8 @@ type Props = {
   onFinish: () => void | Promise<void>;
   hideEmpresa?: boolean;
   showFinishButton?: boolean;
+  /** Somente leitura: informa a aba ativa (usado pelo painel de ajuda lateral). */
+  onTabChange?: (tab: string) => void;
 };
 
 const ALL_TABS = [
@@ -95,9 +98,19 @@ const UFS = [
   "AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO",
 ];
 
-export function MdfeForm({ form, update, onFinish, hideEmpresa, showFinishButton = true }: Props) {
+export function MdfeForm({
+  form,
+  update,
+  onFinish,
+  hideEmpresa,
+  showFinishButton = true,
+  onTabChange,
+}: Props) {
   const TABS = hideEmpresa ? ALL_TABS.filter((t) => t.key !== "empresa") : ALL_TABS;
   const [tab, setTab] = useState<string>(TABS[0].key);
+  useEffect(() => {
+    onTabChange?.(tab);
+  }, [tab, onTabChange]);
   return (
     <div className="bg-card border rounded-2xl p-4 md:p-6 shadow-sm w-full min-w-0 max-w-full overflow-hidden">
       <Tabs value={tab} onValueChange={setTab} className="w-full min-w-0">
@@ -211,6 +224,7 @@ function NumeracaoTab({ form, update }: T) {
     <div className="space-y-6">
       <div className="border rounded-xl p-4 md:p-5">
         <h3 className="font-semibold text-sm mb-3">Numeração e Últimos Documentos Emitidos (MDF-e)</h3>
+        <LastInvoiceNotice />
         <p className="text-xs text-muted-foreground mb-4 break-words leading-relaxed">
           Informe o número e a série do último MDF-e emitido ou autorizado na SEFAZ, além das chaves de acesso dos últimos documentos fiscais (CT-e / NF-e) para vinculação no manifesto.
         </p>

@@ -39,3 +39,6 @@ dist-ssr
 
 .vercel
 .env*
+
+# Playwright MCP (logs e CSVs de teste com dados falsos)
+.playwright-mcp/

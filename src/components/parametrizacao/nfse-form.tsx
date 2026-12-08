@@ -9,12 +9,19 @@ import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { CnpjInput } from "@/components/parametrizacao/cnpj-input";
 import { useCnpjLookup, formatCnaeFromApi } from "@/hooks/use-cnpj-lookup";
 import { C_CLASS_TRIB_OPTIONS, CFOP_OPTIONS } from "@/lib/fiscal-options";
+import {
+  LastInvoiceNotice,
+  ConceptHelpButton,
+  ConceptHelpPanel,
+  ConceptHelpFieldWrapper,
+  REFORMA_TRIB_HELP,
+} from "@/components/parametrizacao/concept-help";
 
 export type NfseData = {
   // Regime Tributário Federal
@@ -88,6 +95,8 @@ type Props = {
   onFinish: () => void;
   hideFinishButton?: boolean;
   hideEmpresa?: boolean;
+  /** Somente leitura: informa a aba ativa (usado pelo painel de ajuda lateral). */
+  onTabChange?: (tab: string) => void;
 };
 
 const ALL_NFSE_TABS = [
@@ -271,8 +280,19 @@ const SITUACAO_TRIBUTARIA_OPTIONS = [
   { v: "15", t: "15 — NTAC (Não tributável - Atividade Cultural)" },
 ];
 
-export function NfseForm({ form, update, onFinish, hideFinishButton, hideEmpresa }: Props) {
+export function NfseForm({
+  form,
+  update,
+  onFinish,
+  hideFinishButton,
+  hideEmpresa,
+  onTabChange,
+}: Props) {
   const NFSE_TABS = hideEmpresa ? ALL_NFSE_TABS.filter((t) => t.key !== "empresa") : ALL_NFSE_TABS;
+  const initialNfseTab = NFSE_TABS[0].key;
+  useEffect(() => {
+    onTabChange?.(initialNfseTab);
+  }, [initialNfseTab, onTabChange]);
   const [creditoPresumidoOpen, setCreditoPresumidoOpen] = useState(false);
   function onCert(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
@@ -406,9 +426,9 @@ export function NfseForm({ form, update, onFinish, hideFinishButton, hideEmpresa
         </div>
       </section>
 
-      <Tabs defaultValue={NFSE_TABS[0].key} className="w-full min-w-0">
+      <Tabs defaultValue={initialNfseTab} onValueChange={onTabChange} className="w-full min-w-0">
 
-        <TabsList className="flex flex-wrap md:flex-nowrap overflow-x-auto gap-1.5 bg-muted/80 p-1.5 rounded-xl w-full justify-start items-center max-w-full">
+        <TabsList className="flex flex-wrap gap-1.5 bg-muted/80 p-1.5 rounded-xl w-full justify-start items-center max-w-full h-auto">
           {NFSE_TABS.map((t, i) => (
             <TabsTrigger
               key={t.key}
@@ -506,49 +526,81 @@ export function NfseForm({ form, update, onFinish, hideFinishButton, hideEmpresa
 
             <div className="space-y-4 min-w-0 w-full">
               <div className="grid gap-4 md:grid-cols-2 min-w-0 w-full">
-                <Field label="CBS/IBS NFSe *" className="w-full">
-                  <Combobox
-                    options={CBS_IBS_NFSE_OPTIONS}
-                    value={form.cbs_ibs_nfse}
-                    onChange={(v) => update("cbs_ibs_nfse", v)}
-                    placeholder="Selecione ou digite o enquadramento CBS/IBS..."
-                  />
-                </Field>
+                  <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.cbs_ibs_nfse}>
+                    {(helpNode) => (
+                      <Field label="CBS/IBS NFSe *" helpNode={helpNode} className="w-full">
+                        <Combobox
+                          options={CBS_IBS_NFSE_OPTIONS}
+                          value={form.cbs_ibs_nfse}
+                          onChange={(v) => update("cbs_ibs_nfse", v)}
+                          placeholder="Selecione ou digite o enquadramento CBS/IBS..."
+                        />
+                      </Field>
+                    )}
+                  </ConceptHelpFieldWrapper>
 
-                <Field label="Classificação Tributária (cClassTrib)" className="w-full">
-                  <Combobox
-                    options={C_CLASS_TRIB_OPTIONS}
-                    value={form.c_class_trib}
-                    onChange={(v) => update("c_class_trib", v)}
-                    placeholder="Selecione ou busque o código cClassTrib..."
-                  />
-                </Field>
+                  <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.c_class_trib}>
+                    {(helpNode) => (
+                      <Field
+                        label="Classificação Tributária (cClassTrib)"
+                        helpNode={helpNode}
+                        className="w-full"
+                      >
+                        <Combobox
+                          options={C_CLASS_TRIB_OPTIONS}
+                          value={form.c_class_trib}
+                          onChange={(v) => update("c_class_trib", v)}
+                          placeholder="Selecione ou busque o código cClassTrib..."
+                        />
+                      </Field>
+                    )}
+                  </ConceptHelpFieldWrapper>
               </div>
 
               <div className="grid gap-4 md:grid-cols-2 min-w-0 w-full">
-                <PercentField
-                  label="Alíquota CBS"
-                  value={form.aliquota_cbs}
-                  onChange={(v) => update("aliquota_cbs", v)}
-                />
-                <PercentField
-                  label="Alíquota IBS UF *"
-                  value={form.aliquota_ibs_uf}
-                  onChange={(v) => update("aliquota_ibs_uf", v)}
-                />
+                  <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.aliquota_cbs}>
+                    {(helpNode) => (
+                      <PercentField
+                        label="Alíquota CBS"
+                        helpNode={helpNode}
+                        value={form.aliquota_cbs}
+                        onChange={(v) => update("aliquota_cbs", v)}
+                      />
+                    )}
+                  </ConceptHelpFieldWrapper>
+                  <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.aliquota_ibs_uf}>
+                    {(helpNode) => (
+                      <PercentField
+                        label="Alíquota IBS UF *"
+                        helpNode={helpNode}
+                        value={form.aliquota_ibs_uf}
+                        onChange={(v) => update("aliquota_ibs_uf", v)}
+                      />
+                    )}
+                  </ConceptHelpFieldWrapper>
               </div>
 
               <div className="grid gap-4 md:grid-cols-2 min-w-0 w-full">
-                <PercentField
-                  label="Diferimento IBS (%)"
-                  value={form.diferimento_ibs}
-                  onChange={(v) => update("diferimento_ibs", v)}
-                />
-                <PercentField
-                  label="Redução IBS (%) *"
-                  value={form.reducao_ibs}
-                  onChange={(v) => update("reducao_ibs", v)}
-                />
+                  <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.diferimento_ibs}>
+                    {(helpNode) => (
+                      <PercentField
+                        label="Diferimento IBS (%)"
+                        helpNode={helpNode}
+                        value={form.diferimento_ibs}
+                        onChange={(v) => update("diferimento_ibs", v)}
+                      />
+                    )}
+                  </ConceptHelpFieldWrapper>
+                  <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.reducao_ibs}>
+                    {(helpNode) => (
+                      <PercentField
+                        label="Redução IBS (%) *"
+                        helpNode={helpNode}
+                        value={form.reducao_ibs}
+                        onChange={(v) => update("reducao_ibs", v)}
+                      />
+                    )}
+                  </ConceptHelpFieldWrapper>
               </div>
 
               {/* Quadro retrátil (Collapsible) para Crédito Presumido - 13 opções */}
@@ -702,6 +754,7 @@ export function NfseForm({ form, update, onFinish, hideFinishButton, hideEmpresa
             </Section>
           )}
           <Section title="RPS (Recibo Provisório de Serviços)">
+              <LastInvoiceNotice />
             <div className="grid gap-4 md:grid-cols-2 min-w-0 w-full">
               <Field label="Última NFSe Nacional (RPS) Emitida" required>
                 <Input inputMode="numeric" value={form.ultimo_rps ?? ""} onChange={(e) => update("ultimo_rps", e.target.value.replace(/\D/g, ""))} placeholder="0" />
@@ -895,22 +948,49 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Field({ label, children, className, required }: { label: string; children: React.ReactNode; className?: string; required?: boolean }) {
+function Field({
+  label,
+  children,
+  className,
+  required,
+  helpNode,
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+  required?: boolean;
+  helpNode?: React.ReactNode;
+}) {
   return (
     <div className={cn("space-y-1.5 min-w-0 w-full", className)}>
       {label && (
-        <Label className="text-xs uppercase tracking-wide text-muted-foreground block break-words whitespace-normal leading-normal">
-          {label} {required && <span className="text-destructive font-bold">*</span>}
-        </Label>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Label className="text-xs uppercase tracking-wide text-muted-foreground block break-words whitespace-normal leading-normal">
+            {label} {required && <span className="text-destructive font-bold">*</span>}
+          </Label>
+          {helpNode}
+        </div>
       )}
       {children}
     </div>
   );
 }
 
-function PercentField({ label, value, onChange, required }: { label: string; value?: string; onChange: (v: string) => void; required?: boolean }) {
+function PercentField({
+  label,
+  value,
+  onChange,
+  required,
+  helpNode,
+}: {
+  label: string;
+  value?: string;
+  onChange: (v: string) => void;
+  required?: boolean;
+  helpNode?: React.ReactNode;
+}) {
   return (
-    <Field label={label} required={required} className="min-w-0 w-full">
+    <Field label={label} required={required} helpNode={helpNode} className="min-w-0 w-full">
       <div className="relative min-w-0 w-full">
         <Input
           inputMode="decimal"

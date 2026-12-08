@@ -14,17 +14,20 @@ export type BrasilApiCnpj = {
   bairro?: string;
 };
 
-export function useCnpjLookup(onResult: (data: BrasilApiCnpj) => void) {
+export function useCnpjLookup(
+  onResult: (data: BrasilApiCnpj) => void,
+  onLookupError?: (message: string) => void,
+) {
   const [loading, setLoading] = useState(false);
   const lastRef = useRef<string>("");
 
   const lookup = useCallback(
     async (raw: string, force = false) => {
       const digits = (raw ?? "").replace(/\D/g, "");
-      if (digits.length !== 14) {
-        if (digits.length > 0 && digits.length !== 11 && force) {
-          toast.error("O CNPJ deve conter 14 dígitos.");
-        }
+      if (!isValidCnpj(digits)) {
+        const msg = "CNPJ inválido — confira os dígitos";
+        onLookupError?.(msg);
+        toast.error(msg);
         return;
       }
       if (!force && digits === lastRef.current) return;
@@ -35,7 +38,8 @@ export function useCnpjLookup(onResult: (data: BrasilApiCnpj) => void) {
         if (!r.ok) throw new Error("not found");
         const data = (await r.json()) as BrasilApiCnpj;
         onResult(data);
-        toast.success("Dados da empresa carregados automaticamente pela Receita Federal.");
+        onLookupError?.("");
+        toast.success("Dados da empresa carregados pela Receita Federal.");
       } catch {
         // Fallback para ReceitaWS se a BrasilAPI falhar
         try {
@@ -55,23 +59,43 @@ export function useCnpjLookup(onResult: (data: BrasilApiCnpj) => void) {
                 numero: data2.numero,
                 bairro: data2.bairro,
               });
-              toast.success("Dados da empresa carregados automaticamente.");
+              onLookupError?.("");
+              toast.success("Dados da empresa carregados pela Receita Federal.");
               return;
             }
           }
         } catch { /* noop */ }
 
-        toast.error(
-          "Não foi possível buscar o CNPJ automaticamente. Por favor, preencha os dados manualmente.",
-        );
+        const msg = "Não foi possível consultar agora, tente novamente";
+        onLookupError?.(msg);
+        toast.error(msg);
       } finally {
         setLoading(false);
       }
     },
-    [onResult],
+    [onResult, onLookupError],
   );
 
   return { loading, lookup };
+}
+
+export function isValidCnpj(v: string): boolean {
+  const d = (v || "").replace(/\D/g, "");
+  if (d.length !== 14 || /^(\d)\1{13}$/.test(d)) return false;
+  const calc = (base: string, weights: number[]) => {
+    let sum = 0;
+    for (let i = 0; i < weights.length; i++) {
+      sum += parseInt(base[i], 10) * weights[i];
+    }
+    const r = sum % 11;
+    return r < 2 ? 0 : 11 - r;
+  };
+  const w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const w2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  return (
+    calc(d.slice(0, 12), w1) === parseInt(d[12], 10) &&
+    calc(d.slice(0, 13), w2) === parseInt(d[13], 10)
+  );
 }
 
 export function formatCnaeFromApi(v: number | string | undefined): string {

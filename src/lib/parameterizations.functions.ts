@@ -72,7 +72,9 @@ export const listParameterizations = createServerFn({ method: "GET" })
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { data, error } = await supabaseAdmin
           .from("system_parameterizations")
-          .select("id, client_name, form_type, form_types, status, step_current, public_token, created_at, updated_at, form_data")
+          .select(
+            "id, client_name, form_type, form_types, status, step_current, public_token, created_at, updated_at, completed_at, form_data",
+          )
           .order("updated_at", { ascending: false });
         if (!error && data) return data;
       } catch {
@@ -396,7 +398,7 @@ export const uploadCertificateByToken = createServerFn({ method: "POST" })
       .object({
         token: z.string().min(10).max(64),
         file_name: z.string().min(1).max(200),
-        content_base64: z.string().min(10),
+        content_base64: z.string(),
       })
       .parse(d),
   )
@@ -433,7 +435,22 @@ export const uploadCertificateByToken = createServerFn({ method: "POST" })
       throw new Error("Este formulário já foi finalizado e assinado.");
     }
 
-    const binary = Uint8Array.from(atob(data.content_base64), (c) => c.charCodeAt(0));
+    if (!/\.(pfx|p12)$/i.test(data.file_name)) {
+      throw new Error("Formato inválido. Selecione apenas arquivos .pfx ou .p12.");
+    }
+    let binary: Uint8Array;
+    try {
+      binary = Uint8Array.from(atob(data.content_base64), (c) => c.charCodeAt(0));
+    } catch {
+      throw new Error(
+        "O arquivo está vazio ou corrompido — selecione um certificado .pfx/.p12 válido",
+      );
+    }
+    if (binary.byteLength < 64 || binary[0] !== 0x30) {
+      throw new Error(
+        "O arquivo está vazio ou corrompido — selecione um certificado .pfx/.p12 válido",
+      );
+    }
     if (binary.byteLength > 10 * 1024 * 1024) throw new Error("Arquivo maior que 10 MB");
     const safeName = data.file_name.replace(/[^\w.\-]+/g, "_");
     const certPath = `${currentRecord.id}/${Date.now()}_${safeName}`;

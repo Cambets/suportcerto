@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, FileText, Upload, Truck, Scale, ChevronDown, ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,6 +17,13 @@ import {
   CREDITO_PRESUMIDO_LC214_OPTIONS,
 } from "@/lib/fiscal-options";
 import { CnpjInput } from "@/components/parametrizacao/cnpj-input";
+import {
+  LastInvoiceNotice,
+  ConceptHelpButton,
+  ConceptHelpPanel,
+  ConceptHelpFieldWrapper,
+  REFORMA_TRIB_HELP,
+} from "@/components/parametrizacao/concept-help";
 import { useCnpjLookup } from "@/hooks/use-cnpj-lookup";
 
 export type CteData = {
@@ -100,10 +107,23 @@ type Props = {
   onFinish: () => void;
   showFinishButton?: boolean;
   hideEmpresa?: boolean;
+  /** Somente leitura: informa a aba ativa (usado pelo painel de ajuda lateral). */
+  onTabChange?: (tab: string) => void;
 };
 
-export function CteForm({ form, update, onFinish, showFinishButton = true, hideEmpresa }: Props) {
+export function CteForm({
+  form,
+  update,
+  onFinish,
+  showFinishButton = true,
+  hideEmpresa,
+  onTabChange,
+}: Props) {
   const CTE_TABS = hideEmpresa ? ALL_CTE_TABS.filter((t) => t.key !== "empresa") : ALL_CTE_TABS;
+  const initialCteTab = CTE_TABS[0].key;
+  useEffect(() => {
+    onTabChange?.(initialCteTab);
+  }, [initialCteTab, onTabChange]);
   const [creditoOpen, setCreditoOpen] = useState(false);
   const selectedCount = form.credito_presumido_cbs_ibs?.length ?? 0;
 
@@ -118,7 +138,7 @@ export function CteForm({ form, update, onFinish, showFinishButton = true, hideE
 
   return (
     <div className="bg-card border rounded-2xl p-4 md:p-6 shadow-sm w-full min-w-0 max-w-full overflow-hidden">
-      <Tabs defaultValue={CTE_TABS[0].key} className="w-full min-w-0">
+      <Tabs defaultValue={CTE_TABS[0].key} onValueChange={onTabChange} className="w-full min-w-0">
         <TabsList className="flex flex-wrap md:flex-nowrap overflow-x-auto gap-1.5 bg-muted/80 p-1.5 rounded-xl w-full justify-start items-center max-w-full">
           {CTE_TABS.map((t, i) => (
             <TabsTrigger
@@ -182,6 +202,7 @@ export function CteForm({ form, update, onFinish, showFinishButton = true, hideE
         {/* ABA — Numeração & Últimos Documentos */}
         <TabsContent value="numeracao" className="pt-5 space-y-6">
           <Section title="Numeração e Últimos Documentos Emitidos (CT-e)">
+            <LastInvoiceNotice />
             <p className="text-xs text-muted-foreground mb-4 break-words leading-relaxed">
               Informe o número e a série do último Conhecimento de Transporte emitido, além das chaves de acesso dos últimos documentos fiscais (CT-e / NF-e) para dar continuidade à emissão fiscal.
             </p>
@@ -233,23 +254,31 @@ export function CteForm({ form, update, onFinish, showFinishButton = true, hideE
 
             <div className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
-                <Field label="CST CBS / IBS *">
-                  <Combobox
-                    options={CST_CBS_IBS_OPTIONS}
-                    value={form.cst_cbs}
-                    onChange={(v) => update("cst_cbs", v)}
-                    placeholder="Selecione o CST CBS/IBS..."
-                  />
-                </Field>
+                <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.cst_cbs}>
+                  {(helpNode) => (
+                    <Field label="CST CBS / IBS *" helpNode={helpNode}>
+                      <Combobox
+                        options={CST_CBS_IBS_OPTIONS}
+                        value={form.cst_cbs}
+                        onChange={(v) => update("cst_cbs", v)}
+                        placeholder="Selecione o CST CBS/IBS..."
+                      />
+                    </Field>
+                  )}
+                </ConceptHelpFieldWrapper>
 
-                <Field label="Classificação Tributária (cClassTrib)">
-                  <Combobox
-                    options={C_CLASS_TRIB_OPTIONS}
-                    value={form.c_class_trib}
-                    onChange={(v) => update("c_class_trib", v)}
-                    placeholder="Selecione ou busque o código cClassTrib..."
-                  />
-                </Field>
+                <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.c_class_trib}>
+                  {(helpNode) => (
+                    <Field label="Classificação Tributária (cClassTrib)" helpNode={helpNode}>
+                      <Combobox
+                        options={C_CLASS_TRIB_OPTIONS}
+                        value={form.c_class_trib}
+                        onChange={(v) => update("c_class_trib", v)}
+                        placeholder="Selecione ou busque o código cClassTrib..."
+                      />
+                    </Field>
+                  )}
+                </ConceptHelpFieldWrapper>
               </div>
 
               <div className="grid gap-4 md:grid-cols-2">
@@ -705,10 +734,25 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
+function Field({
+  label,
+  children,
+  className,
+  helpNode,
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+  helpNode?: React.ReactNode;
+}) {
   return (
-    <div className={cn("space-y-1.5", className)}>
-      {label && <Label className="text-xs uppercase tracking-wide text-muted-foreground">{label}</Label>}
+    <div className={cn("space-y-1.5 min-w-0", className)}>
+      {label && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Label className="text-xs uppercase tracking-wide text-muted-foreground">{label}</Label>
+          {helpNode}
+        </div>
+      )}
       {children}
     </div>
   );

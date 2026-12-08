@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ClipboardCheck,
   Copy,
@@ -79,6 +79,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pencil, RefreshCw, Copy as CopyIcon, FileDown, Search } from "lucide-react";
+import {
+  BoardDashboard,
+  ThemeToggle,
+  useBoardTheme,
+  type DashKey,
+} from "@/components/parametrizacao/board-dashboard";
 
 export const Route = createFileRoute("/_authenticated/parametrizacao")({
   ssr: false,
@@ -96,6 +102,7 @@ type Row = {
   public_token: string;
   created_at: string;
   updated_at: string;
+  completed_at?: string | null;
   form_data: Record<string, unknown>;
 };
 
@@ -129,6 +136,66 @@ function fmtDateTime(v?: string) {
   });
 }
 
+// ---------- Contadores de dias do quadro ----------
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Dias completos (períodos de 24h) entre `from` e `to`; null se a data for inválida. */
+function daysBetween(from: string | null | undefined, to: number): number | null {
+  if (!from) return null;
+  const start = new Date(from).getTime();
+  if (Number.isNaN(start) || Number.isNaN(to)) return null;
+  return Math.max(0, Math.floor((to - start) / DAY_MS));
+}
+
+function fmtDays(n: number) {
+  if (n === 0) return "menos de 1 dia";
+  return n === 1 ? "1 dia" : `${n} dias`;
+}
+
+type DayLevel = "normal" | "warn" | "late";
+
+/** Até 1 dia: normal · 2 dias: amarelo · 3 dias ou mais: vermelho. */
+function dayLevel(n: number): DayLevel {
+  if (n >= 3) return "late";
+  return n === 2 ? "warn" : "normal";
+}
+
+type CardCounter = { days: number; label: string; level: DayLevel };
+
+function cardCounter(row: Row, now: number): CardCounter | null {
+  let days: number | null;
+  let prefix: string;
+  if (row.status === "concluido") {
+    days = daysBetween(row.created_at, new Date(row.completed_at ?? row.updated_at).getTime());
+    prefix = "Levou";
+  } else if (row.status === "em_andamento") {
+    days = daysBetween(row.updated_at, now);
+    prefix = "Parado há";
+  } else {
+    days = daysBetween(row.created_at, now);
+    prefix = "Aguardando há";
+  }
+  if (days === null) return null;
+  return { days, label: `${prefix} ${fmtDays(days)}`, level: dayLevel(days) };
+}
+
+function timeOf(v?: string | null) {
+  const n = v ? new Date(v).getTime() : NaN;
+  return Number.isNaN(n) ? 0 : n;
+}
+
+// Lembretes de WhatsApp: registrados neste navegador (localStorage), por id do processo.
+const REMINDERS_KEY = "sc-param-whatsapp-reminders";
+
+function readReminders(): Record<string, string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(REMINDERS_KEY) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
 function ParametrizacaoPage() {
   const navigate = useNavigate();
   const checkIsAdminFn = useServerFn(checkIsAdmin);
@@ -150,6 +217,30 @@ function ParametrizacaoPage() {
   const [filterStatus, setFilterStatus] = useState<"all" | "pendente" | "em_andamento" | "concluido">("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const [reminders, setReminders] = useState<Record<string, string>>(readReminders);
+  const { theme, toggle: toggleTheme } = useBoardTheme();
+  // Card "Atrasados" do dashboard: mostra só os cards vermelhos (3+ dias) das colunas ativas.
+  const [lateOnly, setLateOnly] = useState(false);
+  // Busca preenchida pelo card "Mais crítico" (para limpar ao escolher outro card).
+  const dashSearch = useRef<string | null>(null);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  function recordReminder(id: string) {
+    const at = new Date().toISOString();
+    const next = { ...reminders, [id]: at };
+    try {
+      localStorage.setItem(REMINDERS_KEY, JSON.stringify(next));
+    } catch {
+      // armazenamento indisponível: mantém só em memória
+    }
+    setReminders(next);
+    setNow(Date.now());
+  }
 
   function toggleSelected(id: string) {
     setSelectedIds((prev) => {
@@ -204,9 +295,43 @@ function ParametrizacaoPage() {
         if (!types.includes(filterType)) return false;
       }
       if (q && !(r.client_name ?? "").toLowerCase().includes(q)) return false;
+      if (lateOnly && (r.status === "concluido" || cardCounter(r, now)?.level !== "late")) {
+        return false;
+      }
       return true;
     });
-  }, [rows, search, filterType, filterStatus]);
+  }, [rows, search, filterType, filterStatus, lateOnly, now]);
+
+  const counterOf = useCallback((r: Row) => cardCounter(r, now), [now]);
+
+  function selectFromDashboard(key: DashKey, critical?: Row) {
+    setLateOnly(key === "atrasados");
+    if (key === "critico" && critical) {
+      dashSearch.current = critical.client_name;
+      setSearch(critical.client_name);
+      setFilterStatus("pendente");
+      return;
+    }
+    if (dashSearch.current !== null && search === dashSearch.current) setSearch("");
+    dashSearch.current = null;
+    if (key === "total" || key === "atrasados") setFilterStatus("all");
+    else if (key === "media") setFilterStatus("concluido");
+    else if (key !== "critico") setFilterStatus(key);
+  }
+
+  const dashActive: DashKey[] = lateOnly
+    ? ["atrasados"]
+    : filterStatus === "all"
+      ? search.trim()
+        ? []
+        : ["total"]
+      : filterStatus === "concluido"
+        ? ["concluido", "media"]
+        : filterStatus === "pendente" &&
+            dashSearch.current !== null &&
+            search === dashSearch.current
+          ? ["critico"]
+          : [filterStatus];
 
   const columns = useMemo(() => {
     const pendente: Row[] = [];
@@ -217,6 +342,9 @@ function ParametrizacaoPage() {
       else if (r.status === "em_andamento") em_andamento.push(r);
       else pendente.push(r);
     }
+    // Mais antigos primeiro (maior contador no topo).
+    pendente.sort((a, b) => timeOf(a.created_at) - timeOf(b.created_at));
+    em_andamento.sort((a, b) => timeOf(a.updated_at) - timeOf(b.updated_at));
     return { pendente, em_andamento, concluido };
   }, [filteredRows]);
 
@@ -296,7 +424,20 @@ function ParametrizacaoPage() {
   }
 
   function exportCsv() {
-    const header = ["Cliente", "Módulos", "Status", "Etapa", "Criado em", "Atualizado em", "Link"];
+    const header = [
+      "Cliente",
+      "Módulos",
+      "Status",
+      "Etapa",
+      "Criado em",
+      "Atualizado em",
+      "Link",
+      "Contador",
+      "Contador (dias)",
+      "Último lembrete WhatsApp",
+      "Último lembrete (dias)",
+    ];
+    const nowMs = Date.now();
     const lines = [header.join(";")];
     for (const r of filteredRows) {
       const types = (r.form_types && r.form_types.length > 0 ? r.form_types : [r.form_type]).join("/");
@@ -308,6 +449,17 @@ function ParametrizacaoPage() {
         new Date(r.created_at).toLocaleString("pt-BR"),
         new Date(r.updated_at).toLocaleString("pt-BR"),
         buildPublicUrl(r.public_token),
+        ...(() => {
+          const c = cardCounter(r, nowMs);
+          const rem = reminders[r.id];
+          const remDays = daysBetween(rem, nowMs);
+          return [
+            c?.label ?? "",
+            c ? String(c.days) : "",
+            rem ? new Date(rem).toLocaleString("pt-BR") : "",
+            remDays === null ? "" : String(remDays),
+          ];
+        })(),
       ].map((c) => `"${String(c).replace(/"/g, '""')}"`);
       lines.push(cells.join(";"));
     }
@@ -341,7 +493,7 @@ function ParametrizacaoPage() {
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-muted/20">
+    <div className="sc-board-page h-full overflow-y-auto bg-muted/20">
       <div className="max-w-[1600px] mx-auto p-6 space-y-6">
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -356,14 +508,25 @@ function ParametrizacaoPage() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
             <Button variant="outline" onClick={exportCsv} className="gap-2">
               <FileDown className="h-4 w-4" /> Exportar CSV
             </Button>
-            <Button onClick={() => setOpenCreate(true)} className="gap-2">
+            <Button onClick={() => setOpenCreate(true)} className="sc-neon gap-2">
               <Plus className="h-4 w-4" /> Novo Link
             </Button>
           </div>
         </header>
+
+        {!isLoading && (
+          <BoardDashboard
+            rows={rows}
+            visibleRows={filteredRows}
+            counterOf={counterOf}
+            activeKeys={dashActive}
+            onSelect={selectFromDashboard}
+          />
+        )}
 
         <div className="flex flex-col md:flex-row gap-2">
           <div className="relative flex-1">
@@ -394,6 +557,19 @@ function ParametrizacaoPage() {
             </SelectContent>
           </Select>
         </div>
+
+        {lateOnly && (
+          <div className="flex">
+            <button
+              type="button"
+              onClick={() => setLateOnly(false)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-(--sc-red)/40 bg-(--sc-red)/10 px-3 py-1 text-xs font-medium text-(--sc-red) transition-colors duration-200 hover:bg-(--sc-red)/15"
+            >
+              Mostrando só atrasados (3+ dias){" "}
+              <X className="h-3.5 w-3.5" aria-label="Remover filtro" />
+            </button>
+          </div>
+        )}
 
         {!isLoading && filteredRows.length > 0 && (() => {
           const allIds = filteredRows.map((r) => r.id);
@@ -431,7 +607,8 @@ function ParametrizacaoPage() {
             <KanbanColumn
               title="Aguardando Contador"
               subtitle="Link gerado, ainda não acessado"
-              dotClassName="bg-slate-400"
+              dotClassName="bg-(--sc-neutral-dot)"
+              active={filterStatus === "pendente"}
               count={columns.pendente.length}
             >
               {columns.pendente.length === 0 && <EmptyHint label="Nenhum processo aguardando." />}
@@ -439,10 +616,16 @@ function ParametrizacaoPage() {
                 <PendingCard
                   key={r.id}
                   row={r}
+                  counter={cardCounter(r, now)}
+                  lastReminderAt={reminders[r.id]}
+                  lastReminderDays={daysBetween(reminders[r.id], now)}
                   selected={selectedIds.has(r.id)}
                   onToggleSelect={() => toggleSelected(r.id)}
                   onCopy={() => copyLink(r.public_token)}
-                  onWhatsApp={() => shareWhatsApp(r)}
+                  onWhatsApp={() => {
+                    shareWhatsApp(r);
+                    recordReminder(r.id);
+                  }}
                   onEdit={() => setEditRow(r)}
                   onRegenerate={() => handleRegenerate(r)}
                   onDuplicate={() => handleDuplicate(r)}
@@ -454,7 +637,8 @@ function ParametrizacaoPage() {
             <KanbanColumn
               title="Em Preenchimento"
               subtitle="Contador iniciou e está editando"
-              dotClassName="bg-amber-500"
+              dotClassName="bg-(--sc-yellow)"
+              active={filterStatus === "em_andamento"}
               count={columns.em_andamento.length}
             >
               {columns.em_andamento.length === 0 && <EmptyHint label="Nenhum em andamento." />}
@@ -462,6 +646,7 @@ function ParametrizacaoPage() {
                 <InProgressCard
                   key={r.id}
                   row={r}
+                  counter={cardCounter(r, now)}
                   selected={selectedIds.has(r.id)}
                   onToggleSelect={() => toggleSelected(r.id)}
                   onCopy={() => copyLink(r.public_token)}
@@ -478,7 +663,8 @@ function ParametrizacaoPage() {
             <KanbanColumn
               title="Concluído"
               subtitle="Formulário enviado pelo contador"
-              dotClassName="bg-emerald-500"
+              dotClassName="bg-(--sc-green)"
+              active={filterStatus === "concluido"}
               count={columns.concluido.length}
             >
               {columns.concluido.length === 0 && <EmptyHint label="Nada concluído ainda." />}
@@ -486,6 +672,7 @@ function ParametrizacaoPage() {
                 <DoneCard
                   key={r.id}
                   row={r}
+                  counter={cardCounter(r, now)}
                   selected={selectedIds.has(r.id)}
                   onToggleSelect={() => toggleSelected(r.id)}
                   onView={() => setViewRow(r)}
@@ -686,16 +873,23 @@ function KanbanColumn({
   subtitle,
   count,
   dotClassName,
+  active,
   children,
 }: {
   title: string;
   subtitle: string;
   count: number;
   dotClassName: string;
+  /** Coluna do filtro de status ativo (acento violeta). */
+  active?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-xl border bg-card/60 flex flex-col min-h-[400px]">
+    <div
+      className={`sc-glass rounded-xl border bg-card/60 flex flex-col min-h-[400px] transition-[border-color,box-shadow] duration-300 ${
+        active ? "border-primary/70 ring-1 ring-primary/40" : ""
+      }`}
+    >
       <div className="px-4 py-3 border-b flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <span className={`h-2.5 w-2.5 rounded-full ${dotClassName}`} />
@@ -735,12 +929,21 @@ function TypeBadges({ row }: { row: Row }) {
   );
 }
 
-function CardShell({ children, selected }: { children: React.ReactNode; selected?: boolean }) {
+function CardShell({
+  children,
+  selected,
+  late,
+}: {
+  children: React.ReactNode;
+  selected?: boolean;
+  /** Contador em 3 dias ou mais: borda vermelha. */
+  late?: boolean;
+}) {
   return (
     <div
-      className={`rounded-lg border bg-card p-3 shadow-sm hover:shadow transition-shadow space-y-2.5 ${
+      className={`sc-enter rounded-lg border bg-card p-3 shadow-sm hover:shadow hover:border-primary/40 transition-[box-shadow,border-color,background-color] duration-200 space-y-2.5 ${
         selected ? "ring-2 ring-primary border-primary/60" : ""
-      }`}
+      }${late ? " !border-(--sc-red)" : ""}`}
     >
       {children}
     </div>
@@ -779,6 +982,24 @@ function CardHeader({
   );
 }
 
+const DAY_COUNTER_CLASSES: Record<DayLevel, string> = {
+  normal: "text-muted-foreground bg-muted/40 border-border",
+  warn: "text-(--sc-yellow) bg-(--sc-yellow)/10 border-(--sc-yellow)/45",
+  late: "text-(--sc-red) bg-(--sc-red)/10 border-(--sc-red)/45",
+};
+
+function DayCounter({ counter }: { counter: CardCounter | null }) {
+  if (!counter) return null;
+  return (
+    <div
+      data-day-level={counter.level}
+      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${DAY_COUNTER_CLASSES[counter.level]}`}
+    >
+      <Clock className="h-3 w-3" /> {counter.label}
+    </div>
+  );
+}
+
 type AdminActions = {
   onEdit: () => void;
   onRegenerate?: () => void;
@@ -806,6 +1027,9 @@ function AdminMenuItems({ onEdit, onRegenerate, onDuplicate }: AdminActions) {
 
 function PendingCard({
   row,
+  counter,
+  lastReminderAt,
+  lastReminderDays,
   selected,
   onToggleSelect,
   onCopy,
@@ -816,13 +1040,16 @@ function PendingCard({
   onDelete,
 }: {
   row: Row;
+  counter: CardCounter | null;
+  lastReminderAt?: string;
+  lastReminderDays?: number | null;
   selected?: boolean;
   onToggleSelect?: () => void;
   onCopy: () => void;
   onWhatsApp: () => void;
 } & AdminActions) {
   return (
-    <CardShell selected={selected}>
+    <CardShell selected={selected} late={counter?.level === "late"}>
       <CardHeader
         row={row}
         selected={selected}
@@ -856,6 +1083,17 @@ function PendingCard({
         }
       />
       <TypeBadges row={row} />
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <DayCounter counter={counter} />
+        {lastReminderDays != null && (
+          <span
+            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
+            title={`Lembrete enviado em ${fmtDateTime(lastReminderAt)}`}
+          >
+            <MessageCircle className="h-3 w-3" /> Último lembrete há {fmtDays(lastReminderDays)}
+          </span>
+        )}
+      </div>
       <div className="flex gap-1.5 pt-1">
         <Button variant="outline" size="sm" className="flex-1 gap-1.5" onClick={onCopy}>
           <Copy className="h-3.5 w-3.5" /> Copiar
@@ -863,7 +1101,7 @@ function PendingCard({
         <Button
           variant="outline"
           size="sm"
-          className="flex-1 gap-1.5 text-emerald-700 hover:text-emerald-700 hover:bg-emerald-50"
+          className="flex-1 gap-1.5 text-(--sc-green) hover:text-(--sc-green) hover:bg-(--sc-green)/10"
           onClick={onWhatsApp}
         >
           <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
@@ -875,6 +1113,7 @@ function PendingCard({
 
 function InProgressCard({
   row,
+  counter,
   selected,
   onToggleSelect,
   onCopy,
@@ -886,6 +1125,7 @@ function InProgressCard({
   onDelete,
 }: {
   row: Row;
+  counter: CardCounter | null;
   selected?: boolean;
   onToggleSelect?: () => void;
   onCopy: () => void;
@@ -893,7 +1133,7 @@ function InProgressCard({
   onView: () => void;
 } & AdminActions) {
   return (
-    <CardShell selected={selected}>
+    <CardShell selected={selected} late={counter?.level === "late"}>
       <CardHeader
         row={row}
         selected={selected}
@@ -925,6 +1165,7 @@ function InProgressCard({
         }
       />
       <TypeBadges row={row} />
+      <DayCounter counter={counter} />
       <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
         <span className="inline-flex items-center gap-1">
           <Clock className="h-3 w-3" /> Atualizado {fmtDateTime(row.updated_at)}
@@ -939,6 +1180,7 @@ function InProgressCard({
 
 function DoneCard({
   row,
+  counter,
   selected,
   onToggleSelect,
   onView,
@@ -947,6 +1189,7 @@ function DoneCard({
   onDelete,
 }: {
   row: Row;
+  counter: CardCounter | null;
   selected?: boolean;
   onToggleSelect?: () => void;
   onView: () => void;
@@ -978,9 +1221,10 @@ function DoneCard({
         }
       />
       <TypeBadges row={row} />
+      <DayCounter counter={counter} />
       <div className="text-[11px] text-muted-foreground space-y-0.5 pt-1">
         <div className="inline-flex items-center gap-1">
-          <Check className="h-3 w-3 text-emerald-600" /> Concluído em {fmtDateTime(row.updated_at)}
+          <Check className="h-3 w-3 text-(--sc-green)" /> Concluído em {fmtDateTime(row.updated_at)}
         </div>
       </div>
       <Button variant="default" size="sm" className="w-full gap-1.5" onClick={onView}>
@@ -1798,14 +2042,14 @@ function FilesList({ files }: { files?: { name: string; size: number; url?: stri
 function StatusBadge({ status }: { status: string }) {
   if (status === "concluido") {
     return (
-      <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 hover:bg-emerald-100">
+      <Badge className="bg-(--sc-green)/12 text-(--sc-green) border-(--sc-green)/35 hover:bg-(--sc-green)/12">
         Concluído
       </Badge>
     );
   }
   if (status === "em_andamento") {
     return (
-      <Badge className="bg-amber-100 text-amber-700 border-amber-200 hover:bg-amber-100">
+      <Badge className="bg-(--sc-yellow)/12 text-(--sc-yellow) border-(--sc-yellow)/35 hover:bg-(--sc-yellow)/12">
         Em Andamento
       </Badge>
     );

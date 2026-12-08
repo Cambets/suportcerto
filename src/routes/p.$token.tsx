@@ -24,6 +24,10 @@ import {
   Trash2,
   Truck,
   Upload,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  Lock,
 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -59,7 +63,20 @@ import { NfseForm, type NfseData } from "@/components/parametrizacao/nfse-form";
 import { CteForm, type CteData } from "@/components/parametrizacao/cte-form";
 import { BoletoForm, type BoletoData } from "@/components/parametrizacao/boleto-form";
 import { CnpjInput } from "@/components/parametrizacao/cnpj-input";
-import { useCnpjLookup, formatCnaeFromApi } from "@/hooks/use-cnpj-lookup";
+import { useCnpjLookup, formatCnaeFromApi, isValidCnpj } from "@/hooks/use-cnpj-lookup";
+import { CNAE_OPTIONS } from "@/lib/cnae-options";
+import {
+  LastInvoiceNotice,
+  ConceptHelpButton,
+  ConceptHelpPanel,
+  ConceptHelpFieldWrapper,
+  REFORMA_TRIB_HELP,
+} from "@/components/parametrizacao/concept-help";
+import {
+  HelpMobileTrigger,
+  HelpSideRail,
+  getHelpEntry,
+} from "@/components/parametrizacao/help-side-panel";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/p/$token")({
@@ -304,6 +321,71 @@ const EMPRESA_KEYS: (keyof EmpresaGlobal)[] = [
   "contador_email",
 ];
 
+type EmpresaErrorKey =
+  | "razao_social"
+  | "cnpj_cpf"
+  | "cnae_principal"
+  | "certificado_arquivo"
+  | "certificado_senha"
+  | "contador_telefone"
+  | "contador_nome"
+  | "contador_email";
+
+const EMPRESA_FIELD_LABELS: Record<EmpresaErrorKey, string> = {
+  razao_social: "Razão Social",
+  cnpj_cpf: "CNPJ",
+  cnae_principal: "CNAE Principal",
+  certificado_arquivo: "Certificado Digital (.pfx / .p12)",
+  certificado_senha: "Senha do Certificado",
+  contador_telefone: "Telefone / WhatsApp do Contador",
+  contador_nome: "Nome do Contador",
+  contador_email: "E-mail do Contador",
+};
+
+function validateEmpresa(e: EmpresaGlobal): Partial<Record<EmpresaErrorKey, string>> {
+  const errs: Partial<Record<EmpresaErrorKey, string>> = {};
+  if (!e.razao_social?.trim()) {
+    errs.razao_social = "Informe a Razão Social da empresa.";
+  }
+  const cnpjDigits = (e.cnpj_cpf ?? "").replace(/\D/g, "");
+  if (!cnpjDigits) {
+    errs.cnpj_cpf = "Informe o CNPJ da empresa.";
+  } else if (!isValidCnpj(cnpjDigits)) {
+    errs.cnpj_cpf = "CNPJ inválido — confira os dígitos.";
+  }
+  const cnaeDigits = (e.cnae_principal ?? "").replace(/\D/g, "");
+  if (cnaeDigits.length > 0 && cnaeDigits.length < 7) {
+    errs.cnae_principal = "CNAE incompleto — formato 0000-0/00.";
+  }
+  if (!e.certificado_arquivo?.name) {
+    errs.certificado_arquivo = "Anexe o Certificado Digital (.pfx ou .p12).";
+  }
+  if (!e.certificado_senha?.trim()) {
+    errs.certificado_senha = "Informe a senha do Certificado Digital.";
+  }
+  const telDigits = (e.contador_telefone ?? "").replace(/\D/g, "");
+  if (!telDigits) {
+    errs.contador_telefone = "Informe o Telefone / WhatsApp do contador.";
+  } else if (telDigits.length < 10) {
+    errs.contador_telefone = "Telefone inválido — informe DDD + número.";
+  }
+  if (!e.contador_nome?.trim()) {
+    errs.contador_nome = "Informe o nome do contador responsável.";
+  }
+  const email = (e.contador_email ?? "").trim();
+  if (!email) {
+    errs.contador_email = "Informe o e-mail do contador.";
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    errs.contador_email = "E-mail inválido.";
+  }
+  return errs;
+}
+
+function isEmpresaComplete(e: EmpresaGlobal): boolean {
+  const errs = validateEmpresa(e);
+  return Object.keys(errs).length === 0;
+}
+
 function pickEmpresa(src: Record<string, any> | undefined): EmpresaGlobal {
   if (!src) return {};
   const out: EmpresaGlobal = {};
@@ -363,6 +445,8 @@ function PublicForm() {
 
   // Cadastro Global da Empresa (compartilhado entre todos os módulos)
   const [empresa, setEmpresa] = useState<EmpresaGlobal>({});
+  const [empresaSubmitted, setEmpresaSubmitted] = useState(false);
+  const empresaSummaryRef = useRef<HTMLDivElement | null>(null);
 
   // Dados por módulo (somente específicos)
   const [nfeData, setNfeData] = useState<NfeData>({});
@@ -373,6 +457,24 @@ function PublicForm() {
 
   // NF-e interno
   const [nfeTab, setNfeTab] = useState<string>("cadastrais");
+  // Painel de ajuda lateral: apenas acompanha a aba ativa de cada módulo (somente exibição).
+  const [helpTabs, setHelpTabs] = useState<Record<"mdfe" | "nfse" | "cte", string>>({
+    mdfe: "numeracao",
+    nfse: "reforma",
+    cte: "numeracao",
+  });
+  const onMdfeTabChange = useCallback(
+    (t: string) => setHelpTabs((p) => (p.mdfe === t ? p : { ...p, mdfe: t })),
+    [],
+  );
+  const onNfseTabChange = useCallback(
+    (t: string) => setHelpTabs((p) => (p.nfse === t ? p : { ...p, nfse: t })),
+    [],
+  );
+  const onCteTabChange = useCallback(
+    (t: string) => setHelpTabs((p) => (p.cte === t ? p : { ...p, cte: t })),
+    [],
+  );
   const [started, setStarted] = useState(true);
   const [smartSkipped, setSmartSkipped] = useState(true);
   const [aiBusy, setAiBusy] = useState(false);
@@ -460,8 +562,8 @@ function PublicForm() {
         setBoletoData(boleto);
 
         if (mods.length > 0) {
-          // Se já tem dados de empresa, pula para wizard direto; senão, pede cadastro global
-          const hasEmpresa = Object.keys(empresaGlobal).some((k) => (empresaGlobal as any)[k]);
+          // Só avança direto para o wizard se os campos obrigatórios da empresa já estiverem preenchidos
+          const hasEmpresa = isEmpresaComplete(empresaGlobal);
           setStage(hasEmpresa ? "wizard" : "global");
           setActiveModule(pickInitialModule(mods));
           if (Object.keys(nfe).length > 0) setStarted(true);
@@ -545,15 +647,24 @@ function PublicForm() {
   }
 
   function goToGlobal() {
+    setEmpresaSubmitted(false);
     setStage("global");
-    save({ modules: Array.isArray(modulesSelected) ? modulesSelected : [], status: "em_andamento" });
   }
 
   function startWizard() {
+    const errs = validateEmpresa(empresa);
+    if (Object.keys(errs).length > 0) {
+      setEmpresaSubmitted(true);
+      requestAnimationFrame(() => {
+        empresaSummaryRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+      return;
+    }
+    setEmpresaSubmitted(false);
     setStage("wizard");
     const safe = Array.isArray(modulesSelected) ? modulesSelected : [];
     setActiveModule(pickInitialModule(safe));
-    save({ modules: safe, status: "em_andamento" });
+    save({ modules: safe, empresa, status: "em_andamento" });
   }
 
   function backToSelect() {
@@ -565,11 +676,7 @@ function PublicForm() {
   }
 
   function updateEmpresa<K extends keyof EmpresaGlobal>(key: K, value: EmpresaGlobal[K]) {
-    setEmpresa((prev) => {
-      const next = { ...prev, [key]: value };
-      save({ empresa: next });
-      return next;
-    });
+    setEmpresa((prev) => ({ ...prev, [key]: value }));
   }
 
   // Wrappers que aceitam tanto chaves específicas do módulo quanto chaves de empresa.
@@ -1098,14 +1205,24 @@ function PublicForm() {
             {safeModules.includes("mdfe") && <ModuleKeyValues title="MDF-e" data={mdfeData} />}
             {safeModules.includes("nfse") && <ModuleKeyValues title="NFS-e" data={nfseData} />}
             {safeModules.includes("cte") && <ModuleKeyValues title="CT-e" data={cteData} />}
-            {(nfeData.observacoes || (mdfeData as any)?.observacoes || (nfseData as any)?.observacoes || (cteData as any)?.observacoes) && (
+            {(nfeData.observacoes ||
+              mdfeData?.mdfe_observacoes ||
+              (nfseData as any)?.observacoes ||
+              (cteData as any)?.observacoes) && (
               <div className="border rounded-xl p-4 md:p-5 bg-muted/20">
                 <h3 className="font-semibold text-sm mb-2 flex items-center gap-2">
                   <FileText className="h-4 w-4 text-primary" /> Considerações Finais
                 </h3>
                 <div className="space-y-2 text-sm">
                   {nfeData.observacoes && <p><span className="text-muted-foreground text-xs uppercase tracking-wider">NF-e:</span> {nfeData.observacoes}</p>}
-                  {(mdfeData as any)?.observacoes && <p><span className="text-muted-foreground text-xs uppercase tracking-wider">MDF-e:</span> {(mdfeData as any).observacoes}</p>}
+                  {mdfeData?.mdfe_observacoes && (
+                    <p>
+                      <span className="text-muted-foreground text-xs uppercase tracking-wider">
+                        MDF-e:
+                      </span>{" "}
+                      {mdfeData.mdfe_observacoes}
+                    </p>
+                  )}
                   {(nfseData as any)?.observacoes && <p><span className="text-muted-foreground text-xs uppercase tracking-wider">NFS-e:</span> {(nfseData as any).observacoes}</p>}
                   {(cteData as any)?.observacoes && <p><span className="text-muted-foreground text-xs uppercase tracking-wider">CT-e:</span> {(cteData as any).observacoes}</p>}
                 </div>
@@ -1199,32 +1316,130 @@ function PublicForm() {
 
   // Passo Um — Cadastro Global da Empresa (compartilhado entre todos os módulos)
   if (stage === "global") {
-    const empresaPronta = !!(empresa.razao_social && empresa.cnpj_cpf);
+    const empresaErrors = validateEmpresa(empresa);
+    const missingKeys = Object.keys(empresaErrors) as EmpresaErrorKey[];
+    const missingLabels = missingKeys.map((k) => EMPRESA_FIELD_LABELS[k]);
     return (
-      <div className="min-h-screen bg-muted/20">
-        <div className="max-w-4xl mx-auto px-4 py-6 md:py-10 pb-28 md:pb-10">
+      <div className="min-h-screen bg-[#F8F9FA] flex flex-col text-slate-800">
+        <div className="max-w-3xl w-full mx-auto px-4 sm:px-6 py-7 md:py-10 flex-1">
+          {/* Stepper slim */}
+          <nav
+            aria-label="Progresso do cadastro"
+            className="mb-7 pb-5 border-b border-slate-200/80"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <span className="text-xs font-medium text-slate-600">
+                Etapa 1 de 3 — Cadastro da empresa
+              </span>
+              <span className="text-xs text-slate-500">Progresso: 1 / 3</span>
+            </div>
+            <div className="flex items-center gap-3 sm:gap-5 mb-2.5 overflow-x-auto">
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="h-6 w-6 rounded-full bg-primary text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                  1
+                </span>
+                <span className="text-xs font-medium text-slate-800">Empresa</span>
+              </div>
+              <div className="h-px flex-1 bg-slate-200 min-w-4" />
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="h-6 w-6 rounded-full bg-slate-200 text-slate-600 text-xs font-medium flex items-center justify-center shrink-0">
+                  2
+                </span>
+                <span className="text-xs text-slate-500">Regras fiscais</span>
+              </div>
+              <div className="h-px flex-1 bg-slate-200 min-w-4" />
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="h-6 w-6 rounded-full bg-slate-200 text-slate-600 text-xs font-medium flex items-center justify-center shrink-0">
+                  3
+                </span>
+                <span className="text-xs text-slate-500">Revisão e envio</span>
+              </div>
+            </div>
+            <p className="text-xs text-slate-500">
+              Na Etapa 2 você configura as regras fiscais dos módulos selecionados; na Etapa 3
+              revisa e assina o envio.
+            </p>
+          </nav>
 
-          <header className="mb-6 flex items-start justify-between gap-3 flex-wrap">
+          <header className="mb-7 flex items-start justify-between gap-3 flex-wrap">
             <div>
-              <p className="text-xs uppercase tracking-widest text-muted-foreground font-bold">
-                Certifica+ · Cadastro da Empresa
+              <p className="text-[11px] uppercase tracking-wider text-slate-500 font-medium">
+                Certifica+ · Portal do Contador
               </p>
-              <h1 className="text-lg md:text-xl font-bold leading-tight">{clientName}</h1>
-              <p className="text-sm text-muted-foreground mt-1">
-                Preenchido uma única vez — esses dados serão reutilizados em todos os módulos selecionados.
+              <h1 className="text-2xl font-semibold tracking-tight text-slate-900 leading-tight mt-1">
+                Cadastro da empresa
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed">
+                Preenchido uma única vez — esses dados serão reutilizados em todos os módulos
+                selecionados. Campos com <span className="text-red-500 font-medium">*</span> são
+                obrigatórios.
               </p>
             </div>
-            <Button variant="outline" size="sm" onClick={backToSelect} className="gap-1.5">
-              <ArrowLeft className="h-3.5 w-3.5" /> Voltar
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={backToSelect}
+              className="gap-1.5 shrink-0 cursor-pointer border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-none"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-slate-500" /> Voltar
             </Button>
           </header>
-          <EmpresaGlobalForm empresa={empresa} update={updateEmpresa} />
-          <div className="mt-6 flex justify-end">
-            <Button size="lg" disabled={!empresaPronta} onClick={startWizard} className="gap-2">
+
+          {empresaSubmitted && missingLabels.length > 0 && (
+            <div
+              ref={empresaSummaryRef}
+              role="alert"
+              className="mb-7 rounded-xl border border-red-200 bg-red-50/70 px-4 py-3.5 text-sm text-red-800 flex items-start gap-2.5"
+            >
+              <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-red-500" />
+              <div>
+                <p className="font-medium text-red-800">
+                  Preencha os campos obrigatórios para continuar:
+                </p>
+                <p className="text-xs mt-1 text-red-700/90">
+                  <strong>Faltam:</strong> {missingLabels.join(", ")}.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <EmpresaGlobalForm
+            empresa={empresa}
+            update={updateEmpresa}
+            errors={empresaSubmitted ? empresaErrors : {}}
+          />
+
+          <div className="mt-8 flex items-center justify-between gap-4 flex-wrap">
+            <p className="text-xs text-slate-500">
+              Os dados serão salvos ao clicar em &quot;Continuar para os módulos&quot;.
+            </p>
+            <Button size="lg" onClick={startWizard} className="gap-2 cursor-pointer shadow-xs">
               Continuar para os módulos →
             </Button>
           </div>
         </div>
+
+        {/* Rodapé institucional com LGPD e contato */}
+        <footer className="border-t border-slate-200/80 bg-slate-100/60 mt-12">
+          <div className="max-w-3xl mx-auto px-4 sm:px-6 py-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-xs text-slate-500">
+            <div className="space-y-1">
+              <p className="font-medium text-slate-700 flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-slate-500" />
+                Certifica+ Tecnologia · Portal de Parametrização Fiscal
+              </p>
+              <p className="leading-relaxed max-w-xl text-slate-500">
+                Uso dos dados e LGPD (Lei nº 13.709/2018): as informações cadastrais e o certificado
+                digital são utilizados exclusivamente para parametrização fiscal e emissão de
+                documentos eletrônicos da empresa cliente, com acesso restrito à equipe técnica
+                autorizada.
+              </p>
+            </div>
+            <div className="shrink-0 text-left md:text-right space-y-0.5">
+              <p className="font-medium text-slate-700">Suporte ao Contador</p>
+              <p className="text-slate-500">suporte@certificamais.com.br</p>
+            </div>
+          </div>
+        </footer>
       </div>
     );
   }
@@ -1245,9 +1460,16 @@ function PublicForm() {
   if (showCte) superTabs.push({ key: "cte", label: "CT-e" });
   if (showBoleto) superTabs.push({ key: "boleto", label: "Boleto" });
 
+  // Conteúdo do painel de ajuda lateral (somente exibição — não altera formulário nem envio).
+  const helpEntry = getHelpEntry(
+    activeModule,
+    activeModule === "nfe" ? nfeTab : activeModule === "boleto" ? "" : helpTabs[activeModule],
+    { regime: nfeData.regime },
+  );
+
   return (
-    <div className="min-h-screen bg-muted/20">
-      <div className="max-w-4xl mx-auto px-4 py-6 md:py-10">
+    <div className="min-h-screen bg-muted/20 xl:flex xl:justify-center xl:items-start xl:gap-6 xl:px-4">
+      <div className="max-w-4xl mx-auto px-4 py-6 md:py-10 xl:mx-0 xl:w-full xl:min-w-0">
         <header className="mb-6 flex items-start justify-between gap-3 flex-wrap">
           <div>
             <p className="text-xs uppercase tracking-widest text-muted-foreground font-bold">
@@ -1263,6 +1485,7 @@ function PublicForm() {
                 <><Check className="h-3 w-3 text-emerald-600" /> Salvo {savedAt.toLocaleTimeString("pt-BR")}</>
               ) : null}
             </div>
+            <HelpMobileTrigger entry={helpEntry} />
             <Button variant="outline" size="sm" onClick={backToGlobal} className="gap-1.5">
               <ArrowLeft className="h-3.5 w-3.5" />
               Editar empresa
@@ -1324,7 +1547,7 @@ function PublicForm() {
                       </div>
                     )}
                     <Tabs value={nfeTab} onValueChange={setNfeTab} className="w-full min-w-0">
-                  <TabsList className="flex flex-wrap md:flex-nowrap overflow-x-auto gap-1.5 bg-muted/80 p-1.5 rounded-xl w-full justify-start items-center max-w-full">
+                        <TabsList className="flex flex-wrap gap-1.5 bg-muted/80 p-1.5 rounded-xl w-full justify-start items-center max-w-full h-auto">
                     {NFE_TABS.map((t, i) => (
                       <TabsTrigger
                         key={t.key}
@@ -1407,7 +1630,14 @@ function PublicForm() {
 
         {activeModule === "mdfe" && showMdfe && (
           <div className="space-y-6">
-            <MdfeForm form={mdfeData} update={updateMdfe} onFinish={finish} hideEmpresa showFinishButton={false} />
+            <MdfeForm
+              form={mdfeData}
+              update={updateMdfe}
+              onFinish={finish}
+              hideEmpresa
+              showFinishButton={false}
+              onTabChange={onMdfeTabChange}
+            />
             <div className="bg-card border rounded-2xl p-6 shadow-sm">
               <ComplianceTerm
                 checked={acceptChecked}
@@ -1423,7 +1653,14 @@ function PublicForm() {
 
         {activeModule === "nfse" && showNfse && (
           <div className="space-y-6">
-            <NfseForm form={nfseData} update={updateNfse} onFinish={finish} hideEmpresa hideFinishButton />
+            <NfseForm
+              form={nfseData}
+              update={updateNfse}
+              onFinish={finish}
+              hideEmpresa
+              hideFinishButton
+              onTabChange={onNfseTabChange}
+            />
             <div className="bg-card border rounded-2xl p-6 shadow-sm">
               <ComplianceTerm
                 checked={acceptChecked}
@@ -1439,7 +1676,14 @@ function PublicForm() {
 
         {activeModule === "cte" && showCte && (
           <div className="space-y-6">
-            <CteForm form={cteData} update={updateCte} onFinish={finish} hideEmpresa showFinishButton={false} />
+            <CteForm
+              form={cteData}
+              update={updateCte}
+              onFinish={finish}
+              hideEmpresa
+              showFinishButton={false}
+              onTabChange={onCteTabChange}
+            />
             <div className="bg-card border rounded-2xl p-6 shadow-sm">
               <ComplianceTerm
                 checked={acceptChecked}
@@ -1506,8 +1750,9 @@ function PublicForm() {
         )}
 
         {/* Espaço reservado para o rodapé fixo do Termo de Responsabilidade */}
-        <div aria-hidden className="h-[120px] md:h-[100px]" />
+        <div aria-hidden className="h-[140px] md:h-[120px]" />
       </div>
+      <HelpSideRail entry={helpEntry} />
 
       {/* Rodapé fixo: Ação final */}
       <FinalActionFooter
@@ -1704,11 +1949,11 @@ function CadastraisTab({ form, update, xmlHints }: StepProps & { xmlHints?: Reco
       <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-900 flex items-start gap-2">
         <Check className="h-4 w-4 mt-0.5 shrink-0" />
         <span>
-          Os dados da empresa (Razão Social, CNPJ, certificado e contador) já foram preenchidos no
-          <strong> Cadastro da Empresa</strong> e estão sendo reutilizados aqui. Esta aba é apenas
-          para a <strong>numeração específica da NF-e</strong>.
+          Os dados informados no <strong>Cadastro da Empresa</strong> estão sendo reutilizados aqui.
+          Esta aba é apenas para a <strong>numeração específica da NF-e</strong>.
         </span>
       </div>
+      <LastInvoiceNotice />
       <div className="grid gap-4 md:grid-cols-2">
         <Field
           label="Número da última NF-e emitida"
@@ -1731,24 +1976,76 @@ function CadastraisTab({ form, update, xmlHints }: StepProps & { xmlHints?: Reco
   );
 }
 
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return (
+    <p className="text-xs text-red-600/90 font-normal mt-1" role="alert">
+      {message}
+    </p>
+  );
+}
+
 // ====== Cadastro Global da Empresa (Passo Um) ======
 function EmpresaGlobalForm({
   empresa,
   update,
+  errors = {},
 }: {
   empresa: EmpresaGlobal;
   update: <K extends keyof EmpresaGlobal>(key: K, value: EmpresaGlobal[K]) => void;
+  errors?: Partial<Record<EmpresaErrorKey, string>>;
 }) {
   const { token } = Route.useParams();
   const uploadCert = useServerFn(uploadCertificateByToken);
   const [certUploading, setCertUploading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [cnaeHelpOpen, setCnaeHelpOpen] = useState(false);
+  const [liveErrors, setLiveErrors] = useState<Partial<Record<EmpresaErrorKey, string>>>({});
+
+  const setLive = (key: EmpresaErrorKey, msg?: string) => {
+    setLiveErrors((prev) => {
+      if (prev[key] === msg) return prev;
+      return { ...prev, [key]: msg };
+    });
+  };
 
   async function onCert(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
     if (!f) return;
+
+    if (!/\.(pfx|p12)$/i.test(f.name)) {
+      const msg = "Formato inválido. Selecione apenas arquivos .pfx ou .p12.";
+      setLive("certificado_arquivo", msg);
+      toast.error(msg);
+      e.target.value = "";
+      return;
+    }
+    if (f.size > 10 * 1024 * 1024) {
+      const msg = "Arquivo maior que 10 MB. Selecione um certificado menor.";
+      setLive("certificado_arquivo", msg);
+      toast.error(msg);
+      e.target.value = "";
+      return;
+    }
+    if (f.size < 64) {
+      const msg = "O arquivo está vazio ou corrompido — selecione um certificado .pfx/.p12 válido";
+      setLive("certificado_arquivo", msg);
+      toast.error(msg);
+      e.target.value = "";
+      return;
+    }
+
+    setLive("certificado_arquivo", undefined);
     setCertUploading(true);
     try {
       const buf = new Uint8Array(await f.arrayBuffer());
+      if (buf.byteLength < 64 || buf[0] !== 0x30) {
+        const msg =
+          "O arquivo está vazio ou corrompido — selecione um certificado .pfx/.p12 válido";
+        setLive("certificado_arquivo", msg);
+        toast.error(msg);
+        return;
+      }
       let bin = "";
       for (let i = 0; i < buf.length; i += 8192) {
         bin += String.fromCharCode(...buf.subarray(i, i + 8192));
@@ -1760,34 +2057,116 @@ function EmpresaGlobalForm({
       toast.success("Certificado enviado com segurança.");
     } catch (err) {
       console.error("[cert upload]", err);
-      toast.error(err instanceof Error ? err.message : "Falha ao enviar o certificado.");
+      const msg = err instanceof Error ? err.message : "Falha ao enviar o certificado.";
+      setLive("certificado_arquivo", msg);
+      toast.error(msg);
     } finally {
       setCertUploading(false);
       e.target.value = "";
     }
   }
-  const { loading: cnpjLoading, lookup } = useCnpjLookup((d) => {
-    if (d.razao_social) update("razao_social", d.razao_social);
-    const cnae = formatCnaeFromApi(d.cnae_fiscal);
-    if (cnae) update("cnae_principal", cnae);
-    if (d.cnae_fiscal_descricao) update("atividade_principal", d.cnae_fiscal_descricao);
-  });
+
+  const { loading: cnpjLoading, lookup } = useCnpjLookup(
+    (d) => {
+      if (d.razao_social) update("razao_social", d.razao_social);
+      const cnae = formatCnaeFromApi(d.cnae_fiscal);
+      if (cnae) {
+        update("cnae_principal", cnae);
+        setLive("cnae_principal", undefined);
+      }
+      if (d.cnae_fiscal_descricao) update("atividade_principal", d.cnae_fiscal_descricao);
+      setLive("cnpj_cpf", undefined);
+    },
+    (errMsg) => {
+      setLive("cnpj_cpf", errMsg || undefined);
+    },
+  );
+
+  const cnaeOptions = CNAE_OPTIONS.map((o) => ({
+    value: o.value,
+    label: o.label,
+    hint: o.description,
+  }));
+  if (empresa.cnae_principal && !cnaeOptions.some((o) => o.value === empresa.cnae_principal)) {
+    cnaeOptions.unshift({
+      value: empresa.cnae_principal,
+      label: empresa.atividade_principal
+        ? `${empresa.cnae_principal} — ${empresa.atividade_principal}`
+        : empresa.cnae_principal,
+      hint: empresa.atividade_principal || "",
+    });
+  }
+
+  const mergedError = (k: EmpresaErrorKey) => liveErrors[k] || errors[k];
+  const labelCls = "normal-case text-[13px] font-medium tracking-normal text-slate-600";
+  const inputBase =
+    "border-slate-200 bg-white rounded-lg text-slate-800 placeholder:text-slate-400 shadow-none focus-visible:ring-2 focus-visible:ring-primary/25 focus-visible:border-primary/60 focus-visible:ring-offset-0";
+  const inputErr = "border-red-300 focus-visible:ring-red-200 focus-visible:border-red-400";
+
   return (
-    <div className="bg-card border rounded-2xl p-4 md:p-6 shadow-sm space-y-6">
-      <Section title="Identificação da Empresa">
-        <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Razão Social" className="md:col-span-2">
-            <Input value={empresa.razao_social ?? ""} onChange={(e) => update("razao_social", e.target.value)} placeholder="Empresa LTDA" />
+    <div className="space-y-8">
+      {/* Seção 1 — Identificação da Empresa */}
+      <div className="bg-white border border-slate-200/80 rounded-xl p-6 md:p-7 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
+        <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+          <span className="h-6 w-6 rounded-full bg-primary/10 text-primary text-xs font-semibold flex items-center justify-center shrink-0">
+            1
+          </span>
+          <div>
+            <h2 className="font-medium text-[15px] text-slate-800 leading-tight">
+              Identificação da Empresa
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">Dados cadastrais conforme o Cartão CNPJ</p>
+          </div>
+        </div>
+
+        <div className="grid gap-5 md:grid-cols-2">
+          <Field
+            label="Razão Social"
+            required
+            htmlFor="empresa-razao-social"
+            labelClassName={labelCls}
+            className="md:col-span-2"
+          >
+            <Input
+              id="empresa-razao-social"
+              value={empresa.razao_social ?? ""}
+              onChange={(e) => update("razao_social", e.target.value)}
+              placeholder="Digite a razão social conforme o cartão CNPJ"
+              className={cn(inputBase, mergedError("razao_social") && inputErr)}
+            />
+            <FieldError message={mergedError("razao_social")} />
           </Field>
-          <Field label="CNPJ / CPF">
+
+          <Field
+            label="CNPJ"
+            required
+            htmlFor="empresa-cnpj"
+            labelClassName={labelCls}
+            className="md:col-span-2"
+          >
             <CnpjInput
+              id="empresa-cnpj"
               value={empresa.cnpj_cpf ?? ""}
               onChange={(e) => {
-                const formatted = formatCpfCnpj(e.target.value);
+                const raw = e.target.value;
+                const hasLetter = /[a-zA-Z]/.test(raw);
+                const formatted = formatCpfCnpj(raw);
                 update("cnpj_cpf", formatted);
+                if (hasLetter) {
+                  setLive("cnpj_cpf", "Somente números");
+                  return;
+                }
                 const digits = formatted.replace(/\D/g, "");
-                if (digits.length === 14) {
-                  lookup(digits);
+                if (digits.length === 14 && !isValidCnpj(digits)) {
+                  setLive("cnpj_cpf", "CNPJ inválido");
+                } else {
+                  setLive("cnpj_cpf", undefined);
+                }
+              }}
+              onBlur={() => {
+                const digits = (empresa.cnpj_cpf ?? "").replace(/\D/g, "");
+                if (digits.length > 0 && !isValidCnpj(digits)) {
+                  setLive("cnpj_cpf", "CNPJ inválido — confira os dígitos");
                 }
               }}
               onLookup={(v) => lookup(v, true)}
@@ -1795,74 +2174,343 @@ function EmpresaGlobalForm({
               inputMode="numeric"
               placeholder="00.000.000/0000-00"
               maxLength={18}
+              className={cn(inputBase, mergedError("cnpj_cpf") && inputErr)}
+            />
+            <FieldError message={mergedError("cnpj_cpf")} />
+          </Field>
+
+          <Field label="Inscrição Estadual" htmlFor="empresa-ie" labelClassName={labelCls}>
+            <Input
+              id="empresa-ie"
+              aria-label="Inscrição Estadual"
+              value={empresa.inscricao_estadual ?? ""}
+              onChange={(e) => update("inscricao_estadual", e.target.value)}
+              placeholder="Número da IE ou digite Isento"
+              className={inputBase}
             />
           </Field>
-          <Field label="Inscrição Estadual">
-            <Input value={empresa.inscricao_estadual ?? ""} onChange={(e) => update("inscricao_estadual", e.target.value)} placeholder="Isento ou número" />
-          </Field>
-          <Field label="Inscrição Municipal">
-            <Input value={empresa.inscricao_municipal ?? ""} onChange={(e) => update("inscricao_municipal", e.target.value)} placeholder="Isento ou número" />
-          </Field>
-          <Field label="Atividade Principal" className="md:col-span-2">
-            <Input value={empresa.atividade_principal ?? ""} onChange={(e) => update("atividade_principal", e.target.value)} placeholder="Ex.: Comércio varejista de..." />
-          </Field>
-          <Field label="CNAE Principal" help="Consulte o cartão CNPJ do cliente para confirmar a atividade principal.">
-            <Input value={empresa.cnae_principal ?? ""} onChange={(e) => update("cnae_principal", formatCnae(e.target.value))} placeholder="0000-0/00" inputMode="numeric" maxLength={9} />
-          </Field>
-        </div>
-      </Section>
 
-      <Section title="Certificado Digital">
-        <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Certificado Digital PJ A1" className="md:col-span-2">
-            <label className="flex items-center gap-3 border-2 border-dashed rounded-lg p-3 cursor-pointer hover:bg-muted/40 transition">
-              {certUploading ? (
-                <Loader2 className="h-4 w-4 text-primary animate-spin" />
-              ) : (
-                <Upload className="h-4 w-4 text-primary" />
-              )}
-              <span className="text-sm flex-1 truncate">
-                {certUploading
-                  ? "Enviando certificado..."
-                  : (empresa.certificado_arquivo?.name ?? "Anexar arquivo .pfx / .p12")}
+          <Field label="Inscrição Municipal" htmlFor="empresa-im" labelClassName={labelCls}>
+            <Input
+              id="empresa-im"
+              aria-label="Inscrição Municipal"
+              value={empresa.inscricao_municipal ?? ""}
+              onChange={(e) => update("inscricao_municipal", e.target.value)}
+              placeholder="Número da IM ou digite Isento"
+              className={inputBase}
+            />
+          </Field>
+
+          <div className="md:col-span-2 space-y-1.5 min-w-0">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Label htmlFor="empresa-cnae" className={labelCls}>
+                  CNAE Principal (Atividade)
+                </Label>
+                <TooltipProvider delayDuration={150}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={() => setCnaeHelpOpen((v) => !v)}
+                        className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700 hover:underline font-normal cursor-pointer"
+                        aria-label="Ajuda sobre o CNAE Principal"
+                        aria-expanded={cnaeHelpOpen}
+                      >
+                        <HelpCircle className="h-3.5 w-3.5 text-slate-400" />
+                        <span>Ajuda</span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-xs text-xs leading-relaxed">
+                      Formato 0000-0/00 (7 dígitos). Encontre no Cartão CNPJ da Receita Federal, no
+                      campo &quot;Código e Descrição da Atividade Econômica Principal&quot;.
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              </div>
+              <span className="text-xs text-slate-500">
+                Opcional · Busque pela atividade ou código
               </span>
-              {empresa.certificado_arquivo && !certUploading && (
-                <span className="text-xs text-muted-foreground">
-                  {Math.round(empresa.certificado_arquivo.size / 1024)} KB
+            </div>
+
+            <Combobox
+              options={cnaeOptions}
+              value={empresa.cnae_principal ?? ""}
+              onChange={(val) => {
+                const match = CNAE_OPTIONS.find((o) => o.value === val);
+                if (match) {
+                  update("cnae_principal", match.value);
+                  update("atividade_principal", match.description);
+                  setLive("cnae_principal", undefined);
+                  return;
+                }
+                const hasLetter = /[a-zA-Z]/.test(val);
+                const formatted = formatCnae(val);
+                const digits = formatted.replace(/\D/g, "");
+                update("cnae_principal", formatted || val);
+                if (hasLetter && digits.length === 0) {
+                  setLive("cnae_principal", "CNAE incompleto — formato 0000-0/00");
+                } else if (digits.length > 0 && digits.length < 7) {
+                  setLive("cnae_principal", "CNAE incompleto — formato 0000-0/00");
+                } else {
+                  setLive("cnae_principal", undefined);
+                }
+              }}
+              allowCustom
+              placeholder="Busque pela atividade (ex.: supermercado, software) ou código..."
+              searchPlaceholder="Digite a descrição da atividade ou código CNAE..."
+              emptyText="Nenhum CNAE encontrado. Digite o código no formato 0000-0/00 para usar."
+              className="border-slate-200 bg-white rounded-lg text-slate-800 shadow-none focus-visible:ring-2 focus-visible:ring-primary/25 focus-visible:border-primary/60"
+            />
+            <FieldError message={mergedError("cnae_principal")} />
+
+            {cnaeHelpOpen && (
+              <div
+                role="region"
+                aria-label="Ajuda sobre CNAE Principal"
+                className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 text-xs text-slate-600 space-y-1.5 mt-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-800">
+                    Como encontrar e preencher o CNAE Principal
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCnaeHelpOpen(false)}
+                    className="text-slate-500 hover:text-slate-700 text-xs underline cursor-pointer"
+                  >
+                    Fechar
+                  </button>
+                </div>
+                <p className="leading-relaxed">
+                  <strong>Formato:</strong> 7 dígitos numéricos no padrão{" "}
+                  <code className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200 text-slate-700">
+                    0000-0/00
+                  </code>
+                  .
+                </p>
+                <p className="leading-relaxed">
+                  <strong>Onde encontrar:</strong> No <strong>Cartão CNPJ</strong> (Comprovante de
+                  Inscrição e de Situação Cadastral da Receita Federal), no quadro{" "}
+                  <em>&quot;Código e Descrição da Atividade Econômica Principal&quot;</em>. Você
+                  pode buscar pela descrição acima ou usar o botão <strong>Buscar dados</strong> no
+                  CNPJ.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Seção 2 — Certificado Digital A1 */}
+      <div className="bg-white border border-slate-200/80 rounded-xl p-6 md:p-7 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
+        <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+          <span className="h-6 w-6 rounded-full bg-primary/10 text-primary text-xs font-semibold flex items-center justify-center shrink-0">
+            2
+          </span>
+          <div>
+            <h2 className="font-medium text-[15px] text-slate-800 leading-tight">
+              Certificado Digital A1
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Obrigatório para assinatura e emissão dos documentos fiscais
+            </p>
+          </div>
+        </div>
+
+        <div className="grid gap-5 md:grid-cols-2">
+          <Field
+            label="Arquivo do Certificado (PJ A1)"
+            required
+            htmlFor="empresa-certificado"
+            labelClassName={labelCls}
+            className="md:col-span-2"
+          >
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 space-y-2.5">
+              <p className="text-xs text-slate-500 flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                <span>
+                  <strong className="font-medium text-slate-600">Regras do arquivo:</strong> Apenas{" "}
+                  <code className="font-mono">.pfx</code> ou <code className="font-mono">.p12</code>
+                  , tamanho máximo de <strong className="font-medium text-slate-600">10 MB</strong>.
                 </span>
-              )}
-              <input type="file" accept=".pfx,.p12" className="hidden" disabled={certUploading} onChange={onCert} />
-            </label>
+              </p>
+              <label
+                htmlFor="empresa-certificado"
+                className={cn(
+                  "flex items-center gap-3 border border-dashed border-slate-300 rounded-lg p-3.5 cursor-pointer bg-white hover:bg-slate-50/80 transition focus-within:ring-2 focus-within:ring-primary/25",
+                  mergedError("certificado_arquivo") && "border-red-300 bg-red-50/40",
+                )}
+              >
+                {certUploading ? (
+                  <Loader2 className="h-4 w-4 text-slate-500 animate-spin shrink-0" />
+                ) : (
+                  <Upload className="h-4 w-4 text-slate-500 shrink-0" />
+                )}
+                <span className="text-sm text-slate-700 flex-1 truncate">
+                  {certUploading
+                    ? "Enviando certificado..."
+                    : (empresa.certificado_arquivo?.name ??
+                      "Clique para selecionar o arquivo .pfx ou .p12")}
+                </span>
+                {empresa.certificado_arquivo && !certUploading && (
+                  <span className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 rounded-full font-medium shrink-0">
+                    {Math.round(empresa.certificado_arquivo.size / 1024)} KB
+                  </span>
+                )}
+                <input
+                  id="empresa-certificado"
+                  type="file"
+                  accept=".pfx,.p12"
+                  className="hidden"
+                  disabled={certUploading}
+                  onChange={onCert}
+                />
+              </label>
+            </div>
+            <FieldError message={mergedError("certificado_arquivo")} />
           </Field>
-          <Field label="Senha do Certificado">
-            <Input type="password" value={empresa.certificado_senha ?? ""} onChange={(e) => update("certificado_senha", e.target.value)} placeholder="••••••••" />
-          </Field>
-          <Field label="">
-            <span className="text-[11px] text-muted-foreground">A senha fica criptografada no envio.</span>
+
+          <Field
+            label="Senha do Certificado"
+            required
+            htmlFor="empresa-certificado-senha"
+            labelClassName={labelCls}
+            className="md:col-span-2"
+          >
+            <div className="relative max-w-md">
+              <Input
+                id="empresa-certificado-senha"
+                type={showPassword ? "text" : "password"}
+                value={empresa.certificado_senha ?? ""}
+                onChange={(e) => update("certificado_senha", e.target.value)}
+                placeholder="Digite a senha do certificado A1"
+                className={cn(inputBase, "pr-10", mergedError("certificado_senha") && inputErr)}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 rounded-md cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            <FieldError message={mergedError("certificado_senha")} />
           </Field>
         </div>
-      </Section>
 
-      <Section title="Dados do Contador Responsável">
-        <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Telefone / WhatsApp do Contador (Obrigatório)" required>
-            <Input 
-              value={empresa.contador_telefone ?? ""} 
-              onChange={(e) => update("contador_telefone", formatPhone(e.target.value))} 
-              placeholder="(00) 00000-0000" 
-              inputMode="tel" 
+        <div className="rounded-lg bg-slate-50/90 border border-slate-200/70 px-3.5 py-2.5 text-xs text-slate-500 flex items-start gap-2">
+          <Lock className="h-3.5 w-3.5 text-slate-400 mt-0.5 shrink-0" />
+          <p className="leading-relaxed">
+            <strong className="font-medium text-slate-600">Onde fica guardado:</strong> em
+            armazenamento privado criptografado em nuvem.{" "}
+            <strong className="font-medium text-slate-600">Quem acessa:</strong> apenas a equipe
+            técnica autorizada da Certifica+.{" "}
+            <strong className="font-medium text-slate-600">Para quê:</strong> exclusivamente para
+            configurar e homologar a emissão dos documentos fiscais desta empresa.
+          </p>
+        </div>
+      </div>
+
+      {/* Seção 3 — Dados do Contador Responsável */}
+      <div className="bg-white border border-slate-200/80 rounded-xl p-6 md:p-7 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-5">
+        <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+          <span className="h-6 w-6 rounded-full bg-primary/10 text-primary text-xs font-semibold flex items-center justify-center shrink-0">
+            3
+          </span>
+          <div>
+            <h2 className="font-medium text-[15px] text-slate-800 leading-tight">
+              Dados do Contador Responsável
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Contato técnico para alinhamento e homologação fiscal
+            </p>
+          </div>
+        </div>
+
+        <div className="grid gap-5 md:grid-cols-2">
+          <Field
+            label="Telefone / WhatsApp do Contador"
+            required
+            htmlFor="empresa-contador-telefone"
+            labelClassName={labelCls}
+          >
+            <Input
+              id="empresa-contador-telefone"
+              value={empresa.contador_telefone ?? ""}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const hasLetter = /[a-zA-Z]/.test(raw);
+                const formatted = formatPhone(raw);
+                update("contador_telefone", formatted);
+                if (hasLetter) {
+                  setLive("contador_telefone", "Somente números");
+                } else {
+                  setLive("contador_telefone", undefined);
+                }
+              }}
+              onBlur={() => {
+                const digits = (empresa.contador_telefone ?? "").replace(/\D/g, "");
+                if (digits.length > 0 && digits.length < 10) {
+                  setLive("contador_telefone", "Telefone inválido — informe DDD + número");
+                }
+              }}
+              placeholder="(00) 00000-0000"
+              inputMode="tel"
               maxLength={15}
               required
+              className={cn(inputBase, mergedError("contador_telefone") && inputErr)}
             />
+            <FieldError message={mergedError("contador_telefone")} />
           </Field>
-          <Field label="Nome do Contador">
-            <Input value={empresa.contador_nome ?? ""} onChange={(e) => update("contador_nome", e.target.value)} placeholder="Nome completo" />
+
+          <Field
+            label="Nome do Contador"
+            required
+            htmlFor="empresa-contador-nome"
+            labelClassName={labelCls}
+          >
+            <Input
+              id="empresa-contador-nome"
+              value={empresa.contador_nome ?? ""}
+              onChange={(e) => update("contador_nome", e.target.value)}
+              placeholder="Nome completo do contador responsável"
+              className={cn(inputBase, mergedError("contador_nome") && inputErr)}
+            />
+            <FieldError message={mergedError("contador_nome")} />
           </Field>
-          <Field label="E-mail do Contador" className="md:col-span-2">
-            <Input type="email" value={empresa.contador_email ?? ""} onChange={(e) => update("contador_email", e.target.value)} placeholder="contador@escritorio.com.br" />
+
+          <Field
+            label="E-mail do Contador"
+            required
+            htmlFor="empresa-contador-email"
+            labelClassName={labelCls}
+            className="md:col-span-2"
+          >
+            <Input
+              id="empresa-contador-email"
+              type="email"
+              value={empresa.contador_email ?? ""}
+              onChange={(e) => {
+                update("contador_email", e.target.value);
+                if (liveErrors.contador_email) {
+                  setLive("contador_email", undefined);
+                }
+              }}
+              onBlur={() => {
+                const val = (empresa.contador_email ?? "").trim();
+                if (val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
+                  setLive("contador_email", "E-mail inválido");
+                }
+              }}
+              placeholder="nome@escritorio.com.br"
+              className={cn(inputBase, mergedError("contador_email") && inputErr)}
+            />
+            <FieldError message={mergedError("contador_email")} />
           </Field>
         </div>
-      </Section>
+      </div>
     </div>
   );
 }
@@ -1904,6 +2552,7 @@ function RegimeTab({ form, update }: StepProps) {
 
 function ReformaTributariaNfeTab({ form, update }: StepProps) {
   const [creditoOpen, setCreditoOpen] = useState(false);
+  const [creditoHelpOpen, setCreditoHelpOpen] = useState(false);
   const selectedCount = form.credito_presumido_cbs_ibs?.length ?? 0;
 
   return (
@@ -1915,65 +2564,98 @@ function ReformaTributariaNfeTab({ form, update }: StepProps) {
 
         <div className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
-            <Field label="CST CBS / IBS *">
-              <Combobox
-                options={CST_CBS_IBS_OPTIONS}
-                value={form.cst_cbs}
-                onChange={(v) => update("cst_cbs", v)}
-                placeholder="Selecione o CST CBS/IBS..."
-              />
-            </Field>
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.cst_cbs}>
+              {(helpNode) => (
+                <Field label="CST CBS / IBS *" helpNode={helpNode}>
+                  <Combobox
+                    options={CST_CBS_IBS_OPTIONS}
+                    value={form.cst_cbs}
+                    onChange={(v) => update("cst_cbs", v)}
+                    placeholder="Selecione o CST CBS/IBS..."
+                  />
+                </Field>
+              )}
+            </ConceptHelpFieldWrapper>
 
-            <Field label="Classificação Tributária (cClassTrib)">
-              <Combobox
-                options={C_CLASS_TRIB_OPTIONS}
-                value={form.c_class_trib}
-                onChange={(v) => update("c_class_trib", v)}
-                placeholder="Selecione ou busque o código cClassTrib..."
-              />
-            </Field>
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.c_class_trib}>
+              {(helpNode) => (
+                <Field label="Classificação Tributária (cClassTrib)" helpNode={helpNode}>
+                  <Combobox
+                    options={C_CLASS_TRIB_OPTIONS}
+                    value={form.c_class_trib}
+                    onChange={(v) => update("c_class_trib", v)}
+                    placeholder="Selecione ou busque o código cClassTrib..."
+                  />
+                </Field>
+              )}
+            </ConceptHelpFieldWrapper>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3">
-            <PercentField
-              label="Alíquota CBS (%)"
-              value={form.aliquota_cbs}
-              onChange={(v) => update("aliquota_cbs", v)}
-            />
-            <PercentField
-              label="Alíquota IBS UF (%) *"
-              value={form.aliquota_ibs_uf}
-              onChange={(v) => update("aliquota_ibs_uf", v)}
-            />
-            <PercentField
-              label="Alíquota IBS Município (%)"
-              value={form.aliquota_ibs_mun}
-              onChange={(v) => update("aliquota_ibs_mun", v)}
-            />
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.aliquota_cbs}>
+              {(helpNode) => (
+                <PercentField
+                  label="Alíquota CBS (%)"
+                  helpNode={helpNode}
+                  value={form.aliquota_cbs}
+                  onChange={(v) => update("aliquota_cbs", v)}
+                />
+              )}
+            </ConceptHelpFieldWrapper>
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.aliquota_ibs_uf}>
+              {(helpNode) => (
+                <PercentField
+                  label="Alíquota IBS UF (%) *"
+                  helpNode={helpNode}
+                  value={form.aliquota_ibs_uf}
+                  onChange={(v) => update("aliquota_ibs_uf", v)}
+                />
+              )}
+            </ConceptHelpFieldWrapper>
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.aliquota_ibs_mun}>
+              {(helpNode) => (
+                <PercentField
+                  label="Alíquota IBS Município (%)"
+                  helpNode={helpNode}
+                  value={form.aliquota_ibs_mun}
+                  onChange={(v) => update("aliquota_ibs_mun", v)}
+                />
+              )}
+            </ConceptHelpFieldWrapper>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
-            <PercentField
-              label="Diferimento IBS (%)"
-              value={form.diferimento_ibs}
-              onChange={(v) => update("diferimento_ibs", v)}
-            />
-            <PercentField
-              label="Redução IBS (%) *"
-              value={form.reducao_ibs}
-              onChange={(v) => update("reducao_ibs", v)}
-            />
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.diferimento_ibs}>
+              {(helpNode) => (
+                <PercentField
+                  label="Diferimento IBS (%)"
+                  helpNode={helpNode}
+                  value={form.diferimento_ibs}
+                  onChange={(v) => update("diferimento_ibs", v)}
+                />
+              )}
+            </ConceptHelpFieldWrapper>
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.reducao_ibs}>
+              {(helpNode) => (
+                <PercentField
+                  label="Redução IBS (%) *"
+                  helpNode={helpNode}
+                  value={form.reducao_ibs}
+                  onChange={(v) => update("reducao_ibs", v)}
+                />
+              )}
+            </ConceptHelpFieldWrapper>
           </div>
 
           {/* Quadro retrátil (Collapsible) para Crédito Presumido - 13 opções */}
           <div className="rounded-xl border bg-card shadow-xs overflow-hidden transition-all duration-200">
-            <button
-              type="button"
-              onClick={() => setCreditoOpen(!creditoOpen)}
-              className="w-full flex items-center justify-between p-3.5 md:p-4 text-left bg-muted/20 hover:bg-muted/40 transition cursor-pointer select-none gap-3"
-              aria-expanded={creditoOpen}
-            >
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-full flex items-center justify-between p-3.5 md:p-4 bg-muted/20 hover:bg-muted/40 transition gap-3">
+              <button
+                type="button"
+                onClick={() => setCreditoOpen(!creditoOpen)}
+                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer select-none"
+                aria-expanded={creditoOpen}
+              >
                 <div className="h-7 w-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
                   <Scale className="h-4 w-4" />
                 </div>
@@ -1998,11 +2680,39 @@ function ReformaTributariaNfeTab({ form, update }: StepProps) {
                       : "Clique para expandir e selecionar hipóteses de crédito presumido"}
                   </p>
                 </div>
+              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <ConceptHelpButton
+                  item={REFORMA_TRIB_HELP.credito_presumido}
+                  open={creditoHelpOpen}
+                  onToggle={() => setCreditoHelpOpen((v) => !v)}
+                />
+                <button
+                  type="button"
+                  onClick={() => setCreditoOpen(!creditoOpen)}
+                  aria-label={
+                    creditoOpen ? "Recolher Crédito Presumido" : "Expandir Crédito Presumido"
+                  }
+                  className="flex items-center justify-center h-7 w-7 rounded-md bg-muted/60 text-muted-foreground cursor-pointer"
+                >
+                  {creditoOpen ? (
+                    <ChevronUp className="h-4 w-4" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" />
+                  )}
+                </button>
               </div>
-              <div className="shrink-0 flex items-center justify-center h-7 w-7 rounded-md bg-muted/60 text-muted-foreground">
-                {creditoOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </div>
+
+            {creditoHelpOpen && (
+              <div className="px-3.5 pb-3 border-t bg-muted/10">
+                <ConceptHelpPanel
+                  item={REFORMA_TRIB_HELP.credito_presumido}
+                  open={creditoHelpOpen}
+                  onClose={() => setCreditoHelpOpen(false)}
+                />
               </div>
-            </button>
+            )}
 
             {creditoOpen && (
               <div className="p-3 md:p-4 border-t bg-muted/5 space-y-2.5">
@@ -2068,26 +2778,42 @@ function ReformaTributariaNfeTab({ form, update }: StepProps) {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2 pt-2">
-            <PercentField
-              label="Percentual Crédito Presumido CBS (%)"
-              value={form.percentual_credito_presumido_cbs}
-              onChange={(v) => update("percentual_credito_presumido_cbs", v)}
-            />
-            <PercentField
-              label="Percentual Crédito Presumido IBS (%)"
-              value={form.percentual_credito_presumido_ibs}
-              onChange={(v) => update("percentual_credito_presumido_ibs", v)}
-            />
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.percentual_credito_cbs}>
+              {(helpNode) => (
+                <PercentField
+                  label="Percentual Crédito Presumido CBS (%)"
+                  helpNode={helpNode}
+                  value={form.percentual_credito_presumido_cbs}
+                  onChange={(v) => update("percentual_credito_presumido_cbs", v)}
+                />
+              )}
+            </ConceptHelpFieldWrapper>
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.percentual_credito_ibs}>
+              {(helpNode) => (
+                <PercentField
+                  label="Percentual Crédito Presumido IBS (%)"
+                  helpNode={helpNode}
+                  value={form.percentual_credito_presumido_ibs}
+                  onChange={(v) => update("percentual_credito_presumido_ibs", v)}
+                />
+              )}
+            </ConceptHelpFieldWrapper>
           </div>
 
           <div className="pt-2">
-            <Field label="Código Indicador da Operação de Fornecimento *">
-              <Input
-                value={form.codigo_indicador_operacao_fornecimento ?? ""}
-                onChange={(e) => update("codigo_indicador_operacao_fornecimento", e.target.value)}
-                placeholder="Informe o código indicador da operação..."
-              />
-            </Field>
+            <ConceptHelpFieldWrapper item={REFORMA_TRIB_HELP.codigo_indicador_operacao}>
+              {(helpNode) => (
+                <Field label="Código Indicador da Operação de Fornecimento *" helpNode={helpNode}>
+                  <Input
+                    value={form.codigo_indicador_operacao_fornecimento ?? ""}
+                    onChange={(e) =>
+                      update("codigo_indicador_operacao_fornecimento", e.target.value)
+                    }
+                    placeholder="Informe o código indicador da operação..."
+                  />
+                </Field>
+              )}
+            </ConceptHelpFieldWrapper>
           </div>
         </div>
       </Section>
@@ -2493,6 +3219,7 @@ function NfceBlock({ form, update }: StepProps) {
       </Section>
 
       <Section title="Numeração e Série da NFC-e">
+        <LastInvoiceNotice />
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="Número da última NFC-e emitida" required help="Caso seja a primeira emissão neste PDV, informe 0.">
             <Input
@@ -2675,25 +3402,35 @@ function Field({
   children,
   className,
   help,
+  helpNode,
   xmlHint,
   onApplyHint,
   required,
+  htmlFor,
+  labelClassName,
 }: {
   label: string;
   children: React.ReactNode;
   className?: string;
   help?: string;
+  helpNode?: React.ReactNode;
   xmlHint?: string;
   onApplyHint?: () => void;
   required?: boolean;
+  htmlFor?: string;
+  labelClassName?: string;
 }) {
   return (
-    <div className={cn("space-y-1.5", className)}>
+    <div className={cn("space-y-1.5 min-w-0", className)}>
       {label && (
         <div className="flex items-center gap-1.5 flex-wrap">
-          <Label className="text-xs uppercase tracking-wide text-muted-foreground">
+          <Label
+            htmlFor={htmlFor}
+            className={cn("text-xs uppercase tracking-wide text-muted-foreground", labelClassName)}
+          >
             {label} {required && <span className="text-red-500 font-bold">*</span>}
           </Label>
+          {helpNode}
           {xmlHint && onApplyHint && (
             <button
               type="button"
@@ -2728,6 +3465,7 @@ function PercentField({
   value,
   onChange,
   help,
+  helpNode,
   xmlHint,
   onApplyHint,
 }: {
@@ -2735,11 +3473,18 @@ function PercentField({
   value?: string;
   onChange: (v: string) => void;
   help?: string;
+  helpNode?: React.ReactNode;
   xmlHint?: string;
   onApplyHint?: () => void;
 }) {
   return (
-    <Field label={label} help={help} xmlHint={xmlHint} onApplyHint={onApplyHint}>
+    <Field
+      label={label}
+      help={help}
+      helpNode={helpNode}
+      xmlHint={xmlHint}
+      onApplyHint={onApplyHint}
+    >
       <div className="relative">
         <Input
           inputMode="decimal"
@@ -2806,7 +3551,7 @@ function ReviewSummary({ form, empresa, showNfce, hideEmpresa }: { form: NfeData
         title: "Cadastro Global da Empresa",
         rows: [
           { label: "Razão Social", value: e.razao_social ?? form.razao_social },
-          { label: "CNPJ / CPF", value: e.cnpj_cpf ?? form.cnpj_cpf },
+          { label: "CNPJ", value: e.cnpj_cpf ?? form.cnpj_cpf },
           { label: "Inscrição Estadual", value: e.inscricao_estadual ?? form.inscricao_estadual },
           { label: "Inscrição Municipal", value: e.inscricao_municipal ?? form.inscricao_municipal },
           { label: "Atividade Principal", value: e.atividade_principal ?? form.atividade_principal },
@@ -3205,7 +3950,7 @@ function EmpresaGlobalSummary({ empresa }: { empresa?: EmpresaGlobal }) {
       rows: [
         { label: "Razão Social", value: e.razao_social },
         { label: "Nome Fantasia", value: (e as any).nome_fantasia },
-        { label: "CNPJ / CPF", value: e.cnpj_cpf },
+        { label: "CNPJ", value: e.cnpj_cpf },
         { label: "Inscrição Estadual", value: e.inscricao_estadual },
         { label: "Inscrição Municipal", value: e.inscricao_municipal },
         { label: "Atividade Principal", value: e.atividade_principal },

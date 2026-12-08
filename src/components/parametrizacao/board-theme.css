@@ -1,0 +1,178 @@
+/*
+ * Identidade "Roxo Sideral / Universo" do Quadro de Parametrização.
+ * Só vale enquanto a página do quadro está aberta: o hook useBoardTheme coloca a classe
+ * `sc-board` (e `sc-board-dark` no tema escuro) no <html> e remove ao sair da página.
+ * Assim os diálogos e menus (renderizados fora da página, em portais) seguem o mesmo tema,
+ * e o resto do sistema continua com a identidade atual.
+ */
+
+html.sc-board {
+  --background: #f6f5fb;
+  --foreground: #1a1626;
+  --card: #ffffff;
+  --card-foreground: #1a1626;
+  --popover: #ffffff;
+  --popover-foreground: #1a1626;
+  --primary: #7c3aed;
+  --primary-foreground: #ffffff;
+  --primary-glow: #a78bfa;
+  --secondary: #f0edf9;
+  --secondary-foreground: #1a1626;
+  --muted: #f0edf9;
+  --muted-foreground: #6b6580;
+  --accent: #ede9fe;
+  --accent-foreground: #6d28d9;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e4e1f0;
+  --input: #e4e1f0;
+  --ring: #7c3aed;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1a1626;
+  --sidebar-primary: #7c3aed;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #ede9fe;
+  --sidebar-accent-foreground: #6d28d9;
+  --sidebar-border: #e4e1f0;
+  --sidebar-ring: #7c3aed;
+
+  /* Tokens próprios do quadro */
+  --sc-highlight: #6d28d9;
+  --sc-red: #dc2626;
+  --sc-yellow: #d97706;
+  --sc-green: #059669;
+  --sc-neutral-dot: #a5a0b8;
+  --sc-series-created: #7c3aed;
+  --sc-series-done: #059669;
+  --sc-glass: rgb(255 255 255 / 0.72);
+  --sc-glass-shadow: 0 1px 2px rgb(26 22 38 / 0.04), 0 8px 24px -12px rgb(76 29 149 / 0.18);
+  --sc-neon: 0 0 0 1px rgb(124 58 237 / 0.25), 0 4px 14px -4px rgb(124 58 237 / 0.45);
+  --sc-number-glow: 0 0 14px rgb(124 58 237 / 0.18);
+  --sc-panel-glow: 0 0 0 transparent;
+  --sc-page-bg: radial-gradient(
+    ellipse 70% 220px at 50% -40px,
+    rgb(124 58 237 / 0.14),
+    transparent 70%
+  );
+  --sc-stars: none;
+}
+
+html.sc-board.sc-board-dark {
+  --background: #0a0618;
+  --foreground: #f3f0ff;
+  --card: #15102a;
+  --card-foreground: #f3f0ff;
+  --popover: #15102a;
+  --popover-foreground: #f3f0ff;
+  --primary: #7c3aed;
+  --primary-foreground: #ffffff;
+  --primary-glow: #a78bfa;
+  --secondary: #1d1638;
+  --secondary-foreground: #f3f0ff;
+  --muted: #1d1638;
+  --muted-foreground: #8b87a3;
+  --accent: #231a44;
+  --accent-foreground: #a78bfa;
+  --destructive: #ff453a;
+  --destructive-foreground: #ffffff;
+  --border: #2a2145;
+  --input: #2a2145;
+  --ring: #a78bfa;
+  --sidebar: #110c22;
+  --sidebar-foreground: #f3f0ff;
+  --sidebar-primary: #7c3aed;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #231a44;
+  --sidebar-accent-foreground: #a78bfa;
+  --sidebar-border: #2a2145;
+  --sidebar-ring: #a78bfa;
+
+  --sc-highlight: #a78bfa;
+  --sc-red: #ff453a;
+  --sc-yellow: #fbbf24;
+  --sc-green: #34d399;
+  --sc-neutral-dot: #6b6585;
+  --sc-series-created: #a78bfa;
+  --sc-series-done: #34d399;
+  --sc-glass: rgb(21 16 42 / 0.66);
+  --sc-glass-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset;
+  --sc-neon: 0 0 0 1px rgb(167 139 250 / 0.35), 0 0 18px -2px rgb(124 58 237 / 0.7);
+  --sc-number-glow: 0 0 18px rgb(167 139 250 / 0.45);
+  --sc-panel-glow: 0 0 40px -18px rgb(124 58 237 / 0.55);
+  --sc-page-bg: radial-gradient(
+    ellipse 80% 260px at 50% -60px,
+    rgb(124 58 237 / 0.16),
+    transparent 70%
+  );
+  /* Textura de estrelas bem apagada (quase imperceptível) */
+  --sc-stars:
+    radial-gradient(1px 1px at 12% 18%, rgb(243 240 255 / 0.16), transparent 60%),
+    radial-gradient(1px 1px at 67% 9%, rgb(243 240 255 / 0.12), transparent 60%),
+    radial-gradient(1px 1px at 38% 62%, rgb(243 240 255 / 0.1), transparent 60%),
+    radial-gradient(1px 1px at 84% 44%, rgb(243 240 255 / 0.14), transparent 60%),
+    radial-gradient(1px 1px at 23% 87%, rgb(243 240 255 / 0.1), transparent 60%),
+    radial-gradient(1px 1px at 91% 81%, rgb(243 240 255 / 0.12), transparent 60%),
+    radial-gradient(1px 1px at 52% 33%, rgb(167 139 250 / 0.14), transparent 60%);
+  color-scheme: dark;
+}
+
+/* Fundo da página: glow violeta no topo (+ estrelas apagadas no escuro). */
+html.sc-board .sc-board-page {
+  background-color: var(--background);
+  background-image: var(--sc-page-bg), var(--sc-stars);
+  background-size:
+    100% 100%,
+    340px 340px;
+  background-repeat: no-repeat, repeat;
+}
+
+/* Painéis de vidro (glassmorphism sutil) */
+html.sc-board .sc-glass {
+  background-color: var(--sc-glass);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: var(--sc-glass-shadow), var(--sc-panel-glow);
+}
+
+/* Glow neon no acento violeta */
+html.sc-board .sc-neon {
+  box-shadow: var(--sc-neon);
+}
+html.sc-board .sc-number {
+  color: var(--sc-highlight);
+  text-shadow: var(--sc-number-glow);
+}
+
+/* Entrada suave dos cards (ao filtrar ou quando chegam dados novos) */
+@keyframes sc-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+html.sc-board .sc-enter {
+  animation: sc-enter 260ms ease-out both;
+}
+
+/* Troca de tema suave: transição de cores só durante a troca (não interfere nas animações). */
+html.sc-board.sc-board-switching *,
+html.sc-board.sc-board-switching *::before,
+html.sc-board.sc-board-switching *::after {
+  transition-property:
+    color, background-color, border-color, fill, stroke, box-shadow, text-shadow, stop-color !important;
+  transition-duration: 350ms !important;
+  transition-timing-function: ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.sc-board .sc-enter {
+    animation: none;
+  }
+  html.sc-board.sc-board-switching * {
+    transition: none !important;
+  }
+}

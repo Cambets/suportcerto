@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { isSupabaseAdminConfigured } from "@/integrations/supabase/client.server";
 import { assertRole } from "@/lib/roles.server";
+import { certificadoDownloadName } from "@/lib/certificado";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -530,7 +531,7 @@ export const getCertificateDownloadUrl = createServerFn({ method: "POST" })
         const cleanPath = data.path.replace(/^local:\/\//, "");
         const { data: signed, error } = await supabaseAdmin.storage
           .from(CERT_BUCKET)
-          .createSignedUrl(cleanPath, 300, { download: true });
+          .createSignedUrl(cleanPath, 300, { download: certificadoDownloadName(cleanPath) });
         if (!error && signed) {
           return { url: signed.signedUrl };
         }

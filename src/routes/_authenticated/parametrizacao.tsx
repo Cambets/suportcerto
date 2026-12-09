@@ -68,6 +68,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
 import { isDevAdminVisitor } from "@/integrations/supabase/dev-admin";
 import { checkIsAdmin } from "@/lib/admin.functions";
+import { certificadoDownloadName } from "@/lib/certificado";
 import {
   createParameterization,
   deleteParameterization,
@@ -1611,7 +1612,7 @@ function CertificateBox({
       </div>
       {file?.path ? (
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm truncate flex-1 min-w-40">{file.name ?? "certificado.pfx"}</span>
+          <span className="text-sm truncate flex-1 min-w-40">{certificadoDownloadName(file.name ?? file.path)}</span>
           <Button size="sm" onClick={download} disabled={loading} className="gap-2">
             {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             Baixar certificado

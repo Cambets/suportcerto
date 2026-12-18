@@ -657,8 +657,16 @@ export const saveParameterizationImplantation = createServerFn({ method: "POST" 
         updated_at: now,
       });
       if (error) {
+        console.error("[implantacao] falha ao salvar checklist:", error.code, error.message);
         setResponseStatus(503);
-        throw new Error("Checklist de implantação indisponível: aplique a migração do quadro no Supabase.");
+        // 42P01 = tabela não existe; PGRST205 = PostgREST não conhece a tabela (migração não aplicada
+        // ou cache de schema desatualizado). Qualquer outro código é outro problema: mostra o código.
+        if (error.code === "42P01" || error.code === "PGRST205") {
+          throw new Error(
+            "Checklist de implantação indisponível: a tabela parameterization_implantations não existe no Supabase. Aplique a migração 20261217230000 no SQL Editor.",
+          );
+        }
+        throw new Error(`Não foi possível salvar o checklist (código ${error.code ?? "desconhecido"}: ${error.message ?? "sem detalhe"}).`);
       }
       return { implanted_at: implantedAt };
     }

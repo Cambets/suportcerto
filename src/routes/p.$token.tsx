@@ -585,7 +585,15 @@ function PublicForm() {
           setSubmittedAt(row.updated_at ? new Date(row.updated_at) : new Date());
         }
       } catch (e: any) {
-        setError(e?.message ?? "Link inválido");
+        // Mensagens do servidor em português (expirado, finalizado, não encontrado) passam direto;
+        // erro técnico (validação em JSON, "Failed to fetch") vira uma frase que o contador entende.
+        const msg = String(e?.message ?? "");
+        const tecnico = !msg || msg.trim().startsWith("[") || msg.trim().startsWith("{") || /fetch|network/i.test(msg);
+        setError(
+          tecnico
+            ? "Não conseguimos abrir este link. Confira se ele foi copiado inteiro (às vezes o WhatsApp corta o final) ou peça um novo ao seu atendente."
+            : msg,
+        );
       } finally {
         setLoading(false);
       }

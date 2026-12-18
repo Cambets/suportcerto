@@ -83,7 +83,6 @@ import {
   saveParameterizationSchedule,
 } from "@/lib/parameterizations.functions";
 import {
-  boardStage,
   localDay,
   scheduleChips,
   ScheduleChips,
@@ -92,7 +91,6 @@ import {
   TodayPanel,
   urgencyScore,
   type AgendaRow,
-  type Stage,
 } from "@/components/parametrizacao/board-agenda";
 import { Textarea } from "@/components/ui/textarea";
 import { markConclusionSeen, subscribeNotices, takeOpenRequest, useIsUnread } from "@/lib/conclusion-notices";
@@ -451,15 +449,21 @@ function ParametrizacaoPage() {
           : [filterStatus];
 
   const columns = useMemo(() => {
-    const cols: Record<Stage, Row[]> = { aguardando: [], preenchendo: [], configurar: [], treinamento: [], implantado: [] };
-    for (const r of filteredRows) cols[boardStage(r)].push(r);
-    // Etapas de trabalho: o mais urgente no topo (data vencida/próxima; sem data, o mais parado).
-    for (const k of ["aguardando", "preenchendo", "configurar", "treinamento"] as const) {
-      cols[k].sort((a, b) => urgencyScore(a, today, stalledDays(a)) - urgencyScore(b, today, stalledDays(b)));
+    const aguardando: Row[] = [];
+    const preenchendo: Row[] = [];
+    const concluido: Row[] = [];
+    for (const r of filteredRows) {
+      if (r.status === "concluido") concluido.push(r);
+      else if (r.status === "em_andamento") preenchendo.push(r);
+      else aguardando.push(r);
     }
-    // Implantados: arquivo, mais recente primeiro.
-    cols.implantado.sort((a, b) => timeOf(b.implanted_at) - timeOf(a.implanted_at));
-    return cols;
+    // O mais urgente no topo (data vencida/próxima; sem data, o mais parado).
+    const byUrgency = (a: Row, b: Row) => urgencyScore(a, today, stalledDays(a)) - urgencyScore(b, today, stalledDays(b));
+    aguardando.sort(byUrgency);
+    preenchendo.sort(byUrgency);
+    // Concluídos: mais recentes primeiro (é um arquivo, o que importa é o que acabou de chegar).
+    concluido.sort((a, b) => doneAt(b) - doneAt(a));
+    return { aguardando, preenchendo, concluido };
   }, [filteredRows, today, stalledDays]);
 
   async function handleCreate() {
@@ -492,6 +496,28 @@ function ParametrizacaoPage() {
     } catch (e: any) {
       toast.error(e?.message ?? "Erro");
     }
+  }
+
+  /** Processos antigos (de antes do checklist) que já estão implantados de fato: marca tudo de uma vez. */
+  async function handleBulkImplant() {
+    const alvo = rows.filter((r) => selectedIds.has(r.id) && r.status === "concluido" && !r.implanted_at);
+    const ignorados = selectedIds.size - alvo.length;
+    if (alvo.length === 0) {
+      toast.info("Nenhum processo selecionado pode ser implantado", {
+        description: "Só processos já concluídos pelo contador e ainda não implantados.",
+      });
+      return;
+    }
+    const tudo = Object.fromEntries(IMPLANTATION_ITEMS.map((k) => [k, true])) as Record<ImplantationItem, boolean>;
+    const results = await Promise.allSettled(alvo.map((r) => implantationFn({ data: { id: r.id, checklist: tudo } })));
+    const falhas = results.filter((r) => r.status === "rejected").length;
+    const ok = alvo.length - falhas;
+    if (ok > 0) toast.success(`${ok} processo${ok === 1 ? "" : "s"} marcado${ok === 1 ? "" : "s"} como implantado${ok === 1 ? "" : "s"}`, {
+      description: ignorados > 0 ? `${ignorados} ignorado${ignorados === 1 ? "" : "s"} (ainda com o contador ou já implantado).` : undefined,
+    });
+    if (falhas > 0) toast.error(`${falhas} não puderam ser salvos. Tente de novo.`);
+    clearSelection();
+    refetch();
   }
 
   async function handleBulkDelete() {
@@ -721,7 +747,8 @@ function ParametrizacaoPage() {
             Carregando quadro...
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-5 gap-4 pb-24 items-start">
+          <div className="@container">
+          <div className="grid grid-cols-1 @3xl:grid-cols-2 @4xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1.25fr)_minmax(0,1fr)] gap-4 pb-24 items-start">
             <KanbanColumn
               title={STAGE_META.aguardando.title}
               subtitle={STAGE_META.aguardando.subtitle}
@@ -785,75 +812,22 @@ function ParametrizacaoPage() {
             </KanbanColumn>
 
             <KanbanColumn
-              title={STAGE_META.configurar.title}
-              subtitle={STAGE_META.configurar.subtitle}
-              dotClassName={STAGE_META.configurar.dot}
+              title="Concluído"
+              subtitle="Formulário enviado pelo contador"
+              dotClassName="bg-(--sc-green)"
               active={filterStatus === "concluido"}
-              count={columns.configurar.length}
-              lateCount={columns.configurar.filter(lateInStage).length}
-            >
-              {columns.configurar.length === 0 && <EmptyHint label="Nada para configurar." />}
-              {columns.configurar.map((r) => (
-                <StageCard
-                  key={r.id}
-                  row={r}
-                  today={today}
-                  sinceDays={stalledDays(r)}
-                  selected={selectedIds.has(r.id)}
-                  onToggleSelect={() => toggleSelected(r.id)}
-                  onView={() => setViewRow(r)}
-                  onImplant={() => setImplRow(r)}
-                  onSchedule={() => setSchedRow(r)}
-                  onEdit={() => setEditRow(r)}
-                  onDuplicate={() => handleDuplicate(r)}
-                  onDelete={() => handleDelete(r.id)}
-                />
-              ))}
-            </KanbanColumn>
-
-            <KanbanColumn
-              title={STAGE_META.treinamento.title}
-              subtitle={STAGE_META.treinamento.subtitle}
-              dotClassName={STAGE_META.treinamento.dot}
-              active={filterStatus === "concluido"}
-              count={columns.treinamento.length}
-              lateCount={columns.treinamento.filter(lateInStage).length}
-            >
-              {columns.treinamento.length === 0 && <EmptyHint label="Nenhum treinamento pendente." />}
-              {columns.treinamento.map((r) => (
-                <StageCard
-                  key={r.id}
-                  row={r}
-                  today={today}
-                  sinceDays={stalledDays(r)}
-                  selected={selectedIds.has(r.id)}
-                  onToggleSelect={() => toggleSelected(r.id)}
-                  onView={() => setViewRow(r)}
-                  onImplant={() => setImplRow(r)}
-                  onSchedule={() => setSchedRow(r)}
-                  onEdit={() => setEditRow(r)}
-                  onDuplicate={() => handleDuplicate(r)}
-                  onDelete={() => handleDelete(r.id)}
-                />
-              ))}
-            </KanbanColumn>
-
-            <KanbanColumn
-              title={STAGE_META.implantado.title}
-              subtitle={STAGE_META.implantado.subtitle}
-              dotClassName={STAGE_META.implantado.dot}
-              active={filterStatus === "concluido"}
-              count={columns.implantado.length}
-              lateCount={columns.implantado.filter(lateInStage).length}
+              count={columns.concluido.length}
+              lateCount={columns.concluido.filter(lateInStage).length}
               compact
             >
-              {columns.implantado.length === 0 && <EmptyHint label="Nenhum implantado ainda." />}
-              {columns.implantado.length > 0 && (
+              {columns.concluido.length === 0 && <EmptyHint label="Nada concluído ainda." />}
+              {columns.concluido.length > 0 && (
                 <DoneList
-                  groups={groupDone(columns.implantado, now, (r) => timeOf(r.implanted_at))}
+                  groups={groupDone(columns.concluido, now)}
                   expandAll={filterStatus === "concluido"}
                   onShowAll={() => setFilterStatus("concluido")}
                   counterOf={counterOf}
+                  today={today}
                   isSelected={(id) => selectedIds.has(id)}
                   onToggleSelect={toggleSelected}
                   onView={setViewRow}
@@ -861,9 +835,11 @@ function ParametrizacaoPage() {
                   onDuplicate={handleDuplicate}
                   onDelete={(r) => handleDelete(r.id)}
                   onImplant={setImplRow}
+                  onSchedule={setSchedRow}
                 />
               )}
             </KanbanColumn>
+          </div>
           </div>
         )}
       </div>
@@ -875,6 +851,9 @@ function ParametrizacaoPage() {
           </span>
           <Button variant="ghost" size="sm" onClick={clearSelection}>
             Limpar
+          </Button>
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={handleBulkImplant}>
+            <ListChecks className="h-4 w-4" /> Marcar como implantado
           </Button>
           <Button
             variant="destructive"
@@ -1101,7 +1080,7 @@ function KanbanColumn({
   dotClassName: string;
   /** Coluna do filtro de status ativo (acento violeta). */
   active?: boolean;
-  /** Coluna de arquivo (Implantado): abaixo de 1536px ocupa a linha inteira e fica mais baixa. */
+  /** Coluna de arquivo (Concluído): em 2 colunas ocupa a linha inteira e fica mais baixa. */
   compact?: boolean;
   children: React.ReactNode;
 }) {
@@ -1131,29 +1110,31 @@ function KanbanColumn({
     <div
       className={`sc-glass rounded-xl border bg-card/60 flex flex-col min-w-0 ${
         compact
-          ? "min-h-[240px] md:col-span-2 xl:col-span-4 2xl:col-span-1 md:h-[45vh] 2xl:h-[calc(100dvh-7rem)]"
-          : "min-h-[400px] md:h-[calc(100dvh-7rem)]"
+          ? "min-h-[240px] @3xl:col-span-2 @4xl:col-span-1 @3xl:h-[45vh] @4xl:h-[calc(100dvh-7rem)]"
+          : "min-h-[400px] @3xl:h-[calc(100dvh-7rem)]"
       } transition-[border-color,box-shadow] duration-300 ${
         active ? "border-primary/70 ring-1 ring-primary/40" : ""
       }`}
     >
-      <div className="px-4 py-3 border-b flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="px-3 py-2.5 border-b shrink-0 space-y-1">
+        <div className="flex items-center gap-2">
           <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${dotClassName}`} />
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold leading-tight">{title}</h2>
-            <p className="text-[11px] text-muted-foreground truncate">{subtitle}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {lateCount > 0 && (
-            <Badge variant="outline" className="text-xs border-(--sc-red)/45 text-(--sc-red) bg-(--sc-red)/10">
-              {lateCount} atrasado{lateCount === 1 ? "" : "s"}
-            </Badge>
-          )}
-          <Badge variant="secondary" className="text-xs">
+          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold leading-tight" title={title}>
+            {title}
+          </h2>
+          <Badge variant="secondary" className="shrink-0 text-xs">
             {count}
           </Badge>
+        </div>
+        <div className="flex items-center gap-1.5 pl-[18px]">
+          {lateCount > 0 && (
+            <span className="shrink-0 rounded-full border border-(--sc-red)/45 bg-(--sc-red)/10 px-1.5 text-[10px] font-medium text-(--sc-red)">
+              {lateCount} atrasado{lateCount === 1 ? "" : "s"}
+            </span>
+          )}
+          <p className="min-w-0 truncate text-[11px] text-muted-foreground" title={subtitle}>
+            {subtitle}
+          </p>
         </div>
       </div>
       <div className="relative flex-1 min-h-0">
@@ -1380,16 +1361,16 @@ function PendingCard({
         )}
       </div>
       <div className="flex gap-1.5 pt-1">
-        <Button variant="outline" size="sm" className="flex-1 gap-1.5" onClick={onCopy}>
-          <Copy className="h-3.5 w-3.5" /> Copiar
+        <Button variant="outline" size="sm" className="min-w-0 flex-1 gap-1.5 px-2" onClick={onCopy}>
+          <Copy className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">Copiar</span>
         </Button>
         <Button
           variant="outline"
           size="sm"
-          className="flex-1 gap-1.5 text-(--sc-green) hover:text-(--sc-green) hover:bg-(--sc-green)/10"
+          className="min-w-0 flex-1 gap-1.5 px-2 text-(--sc-green) hover:text-(--sc-green) hover:bg-(--sc-green)/10"
           onClick={onWhatsApp}
         >
-          <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+          <MessageCircle className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">WhatsApp</span>
         </Button>
       </div>
     </CardShell>
@@ -1471,90 +1452,6 @@ function InProgressCard({
   );
 }
 
-/** Card das etapas da equipe (configurar no sistema e treinamento): checklist e datas. */
-function StageCard({
-  row,
-  today,
-  sinceDays,
-  selected,
-  onToggleSelect,
-  onView,
-  onImplant,
-  onSchedule,
-  onEdit,
-  onDuplicate,
-  onDelete,
-}: {
-  row: Row;
-  today: string;
-  /** Dias desde que o contador concluiu. */
-  sinceDays: number | null;
-  selected?: boolean;
-  onToggleSelect: () => void;
-  onView: () => void;
-  onImplant: () => void;
-} & Omit<AdminActions, "onRegenerate">) {
-  const feitos = IMPLANTATION_ITEMS.filter((k) => row.implantation_checklist?.[k]).length;
-  const isNew = useIsUnread()(row);
-  const late = scheduleChips(row, today).some((c) => c.level === "late");
-  const open = () => {
-    markConclusionSeen(row.id);
-    onView();
-  };
-  return (
-    <CardShell selected={selected} late={late}>
-      <CardHeader
-        row={row}
-        selected={selected}
-        onToggleSelect={onToggleSelect}
-        menu={
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Ações">
-                <MoreHorizontal className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={open}>
-                <Eye className="h-4 w-4" /> Ver formulário
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onImplant}>
-                <ListChecks className="h-4 w-4" /> Checklist de implantação
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <AdminMenuItems onSchedule={onSchedule} onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
-              <DropdownMenuSeparator />
-              <DeleteMenuItem onDelete={onDelete} />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        }
-      />
-      <TypeBadges row={row} />
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-        {isNew && (
-          <span className="rounded bg-primary px-1 py-px text-[9px] font-bold uppercase tracking-wide text-primary-foreground">
-            Novo
-          </span>
-        )}
-        {sinceDays !== null && (
-          <span className="inline-flex items-center gap-1" title={`Concluído pelo contador em ${fmtDateTime(row.completed_at ?? row.updated_at)}`}>
-            <Clock className="h-3 w-3" /> Formulário chegou há {fmtDays(sinceDays)}
-          </span>
-        )}
-      </div>
-      <ScheduleChips row={row} today={today} onOpen={onSchedule ?? onImplant} />
-      <div className="flex gap-1.5 pt-1">
-        <Button variant="outline" size="sm" className="flex-1 gap-1.5" onClick={onImplant}>
-          <ListChecks className="h-3.5 w-3.5" /> Checklist {feitos}/{IMPLANTATION_ITEMS.length}
-        </Button>
-        <Button variant="ghost" size="sm" className="gap-1.5" onClick={open}>
-          <Eye className="h-3.5 w-3.5" /> Ver
-        </Button>
-      </div>
-    </CardShell>
-  );
-}
-
 /** Concluídos em linhas compactas, agrupados por período; "Anteriores" começa recolhido. */
 function DoneList({
   groups,
@@ -1568,6 +1465,8 @@ function DoneList({
   onDuplicate,
   onDelete,
   onImplant,
+  onSchedule,
+  today,
 }: {
   groups: DoneGroup[];
   /** Filtro "Concluído" ativo: mostra todos os grupos abertos. */
@@ -1581,6 +1480,8 @@ function DoneList({
   onDuplicate: (r: Row) => void;
   onDelete: (r: Row) => void;
   onImplant: (r: Row) => void;
+  onSchedule: (r: Row) => void;
+  today: string;
 }) {
   const [open, setOpen] = useState<Record<DoneGroupKey, boolean>>({ hoje: true, semana: true, anteriores: false });
   return (
@@ -1615,6 +1516,8 @@ function DoneList({
                     onDuplicate={() => onDuplicate(r)}
                     onDelete={() => onDelete(r)}
                     onImplant={() => onImplant(r)}
+                    onSchedule={() => onSchedule(r)}
+                    today={today}
                   />
                 ))}
               </ul>
@@ -1645,6 +1548,8 @@ function DoneRow({
   onDuplicate,
   onDelete,
   onImplant,
+  onSchedule,
+  today,
 }: {
   row: Row;
   counter: CardCounter | null;
@@ -1652,7 +1557,9 @@ function DoneRow({
   onToggleSelect: () => void;
   onView: () => void;
   onImplant: () => void;
+  today: string;
 } & Omit<AdminActions, "onRegenerate">) {
+  const chips = scheduleChips(row, today);
   const feitos = IMPLANTATION_ITEMS.filter((k) => row.implantation_checklist?.[k]).length;
   const isNew = useIsUnread()(row);
   const open = () => {
@@ -1697,6 +1604,17 @@ function DoneRow({
             <ListChecks className="h-3 w-3" />
             {row.implanted_at ? "Implantado" : `${feitos}/${IMPLANTATION_ITEMS.length}`}
           </button>
+          {onSchedule && !row.implanted_at && (
+            <button
+              type="button"
+              onClick={onSchedule}
+              className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+              title="Datas e prazos"
+              aria-label="Datas e prazos"
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+            </button>
+          )}
           {counter && (
             <span
               className="shrink-0 text-[10px] text-muted-foreground"
@@ -1706,6 +1624,11 @@ function DoneRow({
             </span>
           )}
         </div>
+        {chips.length > 0 && onSchedule && (
+          <div className="mt-1">
+            <ScheduleChips row={row} today={today} onOpen={onSchedule} />
+          </div>
+        )}
       </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -1721,7 +1644,7 @@ function DoneRow({
             <ListChecks className="h-4 w-4" /> Checklist de implantação
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <AdminMenuItems onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
+          <AdminMenuItems onSchedule={onSchedule} onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
           <DropdownMenuSeparator />
           <DeleteMenuItem onDelete={onDelete} />
         </DropdownMenuContent>

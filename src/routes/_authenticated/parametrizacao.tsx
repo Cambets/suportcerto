@@ -125,7 +125,8 @@ const IMPLANTATION_LABELS: Record<ImplantationItem, string> = {
   certificado: "Certificado digital conferido",
   numeracao: "Numeração conferida (última nota e série de cada documento)",
   regras: "Regras fiscais configuradas no sistema do cliente",
-  cliente: "Cliente avisado de que pode emitir",
+  // A chave continua "cliente" para não desmarcar checklists já salvos no banco.
+  cliente: "Treinamento com o cliente",
 };
 
 /** Lembrete mais recente: o compartilhado (servidor) ou o deste navegador, o que for mais novo. */

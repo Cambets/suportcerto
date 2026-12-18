@@ -80,7 +80,20 @@ import {
   recordParameterizationReminder,
   saveParameterizationImplantation,
   IMPLANTATION_ITEMS,
+  saveParameterizationSchedule,
 } from "@/lib/parameterizations.functions";
+import {
+  boardStage,
+  localDay,
+  scheduleChips,
+  ScheduleChips,
+  ScheduleDialog,
+  STAGE_META,
+  TodayPanel,
+  urgencyScore,
+  type AgendaRow,
+  type Stage,
+} from "@/components/parametrizacao/board-agenda";
 import { Textarea } from "@/components/ui/textarea";
 import { markConclusionSeen, subscribeNotices, takeOpenRequest, useIsUnread } from "@/lib/conclusion-notices";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -117,6 +130,11 @@ type Row = {
   reminder_count?: number;
   implantation_checklist?: Partial<Record<ImplantationItem, boolean>>;
   implanted_at?: string | null;
+  /** Agenda do quadro (tabela parameterization_schedule). */
+  due_date?: string | null;
+  next_contact_on?: string | null;
+  next_contact_note?: string | null;
+  training_at?: string | null;
   form_data: Record<string, unknown>;
 };
 
@@ -227,7 +245,7 @@ type DoneGroup = { key: DoneGroupKey; label: string; rows: Row[] };
  * Separa os concluídos (já ordenados do mais recente para o mais antigo) em grupos por período,
  * na ordem em que aparecem na coluna. Grupo vazio não deve ser devolvido.
  */
-function groupDone(rows: Row[], now: number): DoneGroup[] {
+function groupDone(rows: Row[], now: number, at: (r: Row) => number = doneAt): DoneGroup[] {
   // "Hoje" = desde a meia-noite local; "Últimos 7 dias" = janela móvel (não esvazia toda segunda-feira).
   const inicioHoje = new Date(now).setHours(0, 0, 0, 0);
   const seteDias = now - 7 * DAY_MS;
@@ -237,7 +255,7 @@ function groupDone(rows: Row[], now: number): DoneGroup[] {
     { key: "anteriores", label: "Anteriores", rows: [] },
   ];
   for (const r of rows) {
-    const t = doneAt(r);
+    const t = at(r);
     grupos[t >= inicioHoje ? 0 : t >= seteDias ? 1 : 2].rows.push(r);
   }
   return grupos.filter((g) => g.rows.length > 0);
@@ -266,7 +284,9 @@ function ParametrizacaoPage() {
   const dupFn = useServerFn(duplicateParameterization);
   const reminderFn = useServerFn(recordParameterizationReminder);
   const implantationFn = useServerFn(saveParameterizationImplantation);
+  const scheduleFn = useServerFn(saveParameterizationSchedule);
   const [implRow, setImplRow] = useState<Row | null>(null);
+  const [schedRow, setSchedRow] = useState<Row | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [openCreate, setOpenCreate] = useState(false);
   const [newName, setNewName] = useState("");
@@ -383,6 +403,24 @@ function ParametrizacaoPage() {
 
   const counterOf = useCallback((r: Row) => cardCounter(r, now), [now]);
 
+  // Agenda: dia local de hoje e há quantos dias o card está parado na etapa atual.
+  const today = localDay(new Date(now));
+  const stalledDays = useCallback(
+    (r: AgendaRow) => {
+      const row = r as Row;
+      if (row.status === "concluido") return daysBetween(row.completed_at ?? row.updated_at, now);
+      return cardCounter(row, now)?.days ?? null;
+    },
+    [now],
+  );
+  const lateInStage = useCallback(
+    (r: Row) =>
+      cardCounter(r, now)?.level === "late" && r.status !== "concluido"
+        ? true
+        : scheduleChips(r, today).some((c) => c.level === "late"),
+    [now, today],
+  );
+
   function selectFromDashboard(key: DashKey, critical?: Row) {
     setLateOnly(key === "atrasados");
     if (key === "critico" && critical) {
@@ -413,21 +451,16 @@ function ParametrizacaoPage() {
           : [filterStatus];
 
   const columns = useMemo(() => {
-    const pendente: Row[] = [];
-    const em_andamento: Row[] = [];
-    const concluido: Row[] = [];
-    for (const r of filteredRows) {
-      if (r.status === "concluido") concluido.push(r);
-      else if (r.status === "em_andamento") em_andamento.push(r);
-      else pendente.push(r);
+    const cols: Record<Stage, Row[]> = { aguardando: [], preenchendo: [], configurar: [], treinamento: [], implantado: [] };
+    for (const r of filteredRows) cols[boardStage(r)].push(r);
+    // Etapas de trabalho: o mais urgente no topo (data vencida/próxima; sem data, o mais parado).
+    for (const k of ["aguardando", "preenchendo", "configurar", "treinamento"] as const) {
+      cols[k].sort((a, b) => urgencyScore(a, today, stalledDays(a)) - urgencyScore(b, today, stalledDays(b)));
     }
-    // Mais antigos primeiro (maior contador no topo).
-    pendente.sort((a, b) => timeOf(a.created_at) - timeOf(b.created_at));
-    em_andamento.sort((a, b) => timeOf(a.updated_at) - timeOf(b.updated_at));
-    // Concluídos: mais recentes primeiro (é um arquivo, o que importa é o que acabou de chegar).
-    concluido.sort((a, b) => doneAt(b) - doneAt(a));
-    return { pendente, em_andamento, concluido };
-  }, [filteredRows]);
+    // Implantados: arquivo, mais recente primeiro.
+    cols.implantado.sort((a, b) => timeOf(b.implanted_at) - timeOf(a.implanted_at));
+    return cols;
+  }, [filteredRows, today, stalledDays]);
 
   async function handleCreate() {
     if (!newName.trim() || newTypes.length === 0) return;
@@ -600,6 +633,10 @@ function ParametrizacaoPage() {
         </header>
 
         {!isLoading && (
+          <TodayPanel rows={rows} today={today} stalledDays={stalledDays} onOpen={(r) => setSchedRow(r as Row)} />
+        )}
+
+        {!isLoading && (
           <BoardDashboard
             rows={rows}
             visibleRows={filteredRows}
@@ -684,17 +721,17 @@ function ParametrizacaoPage() {
             Carregando quadro...
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1.25fr)_minmax(0,1fr)] gap-4 pb-24 items-start">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-5 gap-4 pb-24 items-start">
             <KanbanColumn
-              title="Aguardando Contador"
-              subtitle="Link gerado, ainda não acessado"
-              dotClassName="bg-(--sc-neutral-dot)"
+              title={STAGE_META.aguardando.title}
+              subtitle={STAGE_META.aguardando.subtitle}
+              dotClassName={STAGE_META.aguardando.dot}
               active={filterStatus === "pendente"}
-              count={columns.pendente.length}
-              lateCount={columns.pendente.filter((r) => cardCounter(r, now)?.level === "late").length}
+              count={columns.aguardando.length}
+              lateCount={columns.aguardando.filter(lateInStage).length}
             >
-              {columns.pendente.length === 0 && <EmptyHint label="Nenhum processo aguardando." />}
-              {columns.pendente.map((r) => (
+              {columns.aguardando.length === 0 && <EmptyHint label="Nenhum processo aguardando." />}
+              {columns.aguardando.map((r) => (
                 <PendingCard
                   key={r.id}
                   row={r}
@@ -708,6 +745,8 @@ function ParametrizacaoPage() {
                     shareWhatsApp(r);
                     recordReminder(r.id);
                   }}
+                  extra={<ScheduleChips row={r} today={today} onOpen={() => setSchedRow(r)} />}
+                  onSchedule={() => setSchedRow(r)}
                   onEdit={() => setEditRow(r)}
                   onRegenerate={() => handleRegenerate(r)}
                   onDuplicate={() => handleDuplicate(r)}
@@ -717,15 +756,15 @@ function ParametrizacaoPage() {
             </KanbanColumn>
 
             <KanbanColumn
-              title="Em Preenchimento"
-              subtitle="Contador iniciou e está editando"
-              dotClassName="bg-(--sc-yellow)"
+              title={STAGE_META.preenchendo.title}
+              subtitle={STAGE_META.preenchendo.subtitle}
+              dotClassName={STAGE_META.preenchendo.dot}
               active={filterStatus === "em_andamento"}
-              count={columns.em_andamento.length}
-              lateCount={columns.em_andamento.filter((r) => cardCounter(r, now)?.level === "late").length}
+              count={columns.preenchendo.length}
+              lateCount={columns.preenchendo.filter(lateInStage).length}
             >
-              {columns.em_andamento.length === 0 && <EmptyHint label="Nenhum em andamento." />}
-              {columns.em_andamento.map((r) => (
+              {columns.preenchendo.length === 0 && <EmptyHint label="Nenhum em preenchimento." />}
+              {columns.preenchendo.map((r) => (
                 <InProgressCard
                   key={r.id}
                   row={r}
@@ -735,6 +774,8 @@ function ParametrizacaoPage() {
                   onCopy={() => copyLink(r.public_token)}
                   onWhatsApp={() => shareWhatsApp(r)}
                   onView={() => setViewRow(r)}
+                  extra={<ScheduleChips row={r} today={today} onOpen={() => setSchedRow(r)} />}
+                  onSchedule={() => setSchedRow(r)}
                   onEdit={() => setEditRow(r)}
                   onRegenerate={() => handleRegenerate(r)}
                   onDuplicate={() => handleDuplicate(r)}
@@ -744,16 +785,72 @@ function ParametrizacaoPage() {
             </KanbanColumn>
 
             <KanbanColumn
-              title="Concluído"
-              subtitle="Formulário enviado pelo contador"
-              dotClassName="bg-(--sc-green)"
+              title={STAGE_META.configurar.title}
+              subtitle={STAGE_META.configurar.subtitle}
+              dotClassName={STAGE_META.configurar.dot}
               active={filterStatus === "concluido"}
-              count={columns.concluido.length}
+              count={columns.configurar.length}
+              lateCount={columns.configurar.filter(lateInStage).length}
             >
-              {columns.concluido.length === 0 && <EmptyHint label="Nada concluído ainda." />}
-              {columns.concluido.length > 0 && (
+              {columns.configurar.length === 0 && <EmptyHint label="Nada para configurar." />}
+              {columns.configurar.map((r) => (
+                <StageCard
+                  key={r.id}
+                  row={r}
+                  today={today}
+                  sinceDays={stalledDays(r)}
+                  selected={selectedIds.has(r.id)}
+                  onToggleSelect={() => toggleSelected(r.id)}
+                  onView={() => setViewRow(r)}
+                  onImplant={() => setImplRow(r)}
+                  onSchedule={() => setSchedRow(r)}
+                  onEdit={() => setEditRow(r)}
+                  onDuplicate={() => handleDuplicate(r)}
+                  onDelete={() => handleDelete(r.id)}
+                />
+              ))}
+            </KanbanColumn>
+
+            <KanbanColumn
+              title={STAGE_META.treinamento.title}
+              subtitle={STAGE_META.treinamento.subtitle}
+              dotClassName={STAGE_META.treinamento.dot}
+              active={filterStatus === "concluido"}
+              count={columns.treinamento.length}
+              lateCount={columns.treinamento.filter(lateInStage).length}
+            >
+              {columns.treinamento.length === 0 && <EmptyHint label="Nenhum treinamento pendente." />}
+              {columns.treinamento.map((r) => (
+                <StageCard
+                  key={r.id}
+                  row={r}
+                  today={today}
+                  sinceDays={stalledDays(r)}
+                  selected={selectedIds.has(r.id)}
+                  onToggleSelect={() => toggleSelected(r.id)}
+                  onView={() => setViewRow(r)}
+                  onImplant={() => setImplRow(r)}
+                  onSchedule={() => setSchedRow(r)}
+                  onEdit={() => setEditRow(r)}
+                  onDuplicate={() => handleDuplicate(r)}
+                  onDelete={() => handleDelete(r.id)}
+                />
+              ))}
+            </KanbanColumn>
+
+            <KanbanColumn
+              title={STAGE_META.implantado.title}
+              subtitle={STAGE_META.implantado.subtitle}
+              dotClassName={STAGE_META.implantado.dot}
+              active={filterStatus === "concluido"}
+              count={columns.implantado.length}
+              lateCount={columns.implantado.filter(lateInStage).length}
+              compact
+            >
+              {columns.implantado.length === 0 && <EmptyHint label="Nenhum implantado ainda." />}
+              {columns.implantado.length > 0 && (
                 <DoneList
-                  groups={groupDone(columns.concluido, now)}
+                  groups={groupDone(columns.implantado, now, (r) => timeOf(r.implanted_at))}
                   expandAll={filterStatus === "concluido"}
                   onShowAll={() => setFilterStatus("concluido")}
                   counterOf={counterOf}
@@ -812,6 +909,23 @@ function ParametrizacaoPage() {
         </AlertDialogContent>
       </AlertDialog>
 
+
+      <ScheduleDialog
+        row={schedRow}
+        today={today}
+        onClose={() => setSchedRow(null)}
+        onSave={async (values) => {
+          if (!schedRow) return;
+          try {
+            await scheduleFn({ data: { id: schedRow.id, ...values } });
+            toast.success("Datas salvas");
+            setSchedRow(null);
+            refetch();
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "Não foi possível salvar as datas.");
+          }
+        }}
+      />
 
       <ImplantationDialog
         row={implRow}
@@ -976,6 +1090,7 @@ function KanbanColumn({
   lateCount = 0,
   dotClassName,
   active,
+  compact,
   children,
 }: {
   title: string;
@@ -986,6 +1101,8 @@ function KanbanColumn({
   dotClassName: string;
   /** Coluna do filtro de status ativo (acento violeta). */
   active?: boolean;
+  /** Coluna de arquivo (Implantado): abaixo de 1536px ocupa a linha inteira e fica mais baixa. */
+  compact?: boolean;
   children: React.ReactNode;
 }) {
   // Cada coluna rola sozinha (altura da tela): nenhuma coluna longa empurra as outras para fora de vista.
@@ -1012,7 +1129,11 @@ function KanbanColumn({
 
   return (
     <div
-      className={`sc-glass rounded-xl border bg-card/60 flex flex-col min-w-0 min-h-[400px] md:h-[calc(100dvh-7rem)] transition-[border-color,box-shadow] duration-300 ${
+      className={`sc-glass rounded-xl border bg-card/60 flex flex-col min-w-0 ${
+        compact
+          ? "min-h-[240px] md:col-span-2 xl:col-span-4 2xl:col-span-1 md:h-[45vh] 2xl:h-[calc(100dvh-7rem)]"
+          : "min-h-[400px] md:h-[calc(100dvh-7rem)]"
+      } transition-[border-color,box-shadow] duration-300 ${
         active ? "border-primary/70 ring-1 ring-primary/40" : ""
       }`}
     >
@@ -1150,15 +1271,22 @@ function DayCounter({ counter }: { counter: CardCounter | null }) {
 }
 
 type AdminActions = {
+  /** Abre a janela de datas (prazo, próximo contato, treinamento). */
+  onSchedule?: () => void;
   onEdit: () => void;
   onRegenerate?: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
 };
 
-function AdminMenuItems({ onEdit, onRegenerate, onDuplicate }: AdminActions) {
+function AdminMenuItems({ onEdit, onRegenerate, onDuplicate, onSchedule }: AdminActions) {
   return (
     <>
+      {onSchedule && (
+        <DropdownMenuItem onClick={onSchedule}>
+          <CalendarClock className="h-4 w-4" /> Datas e prazos
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={onEdit}>
         <Pencil className="h-4 w-4" /> Editar cadastro
       </DropdownMenuItem>
@@ -1183,6 +1311,8 @@ function PendingCard({
   onToggleSelect,
   onCopy,
   onWhatsApp,
+  extra,
+  onSchedule,
   onEdit,
   onRegenerate,
   onDuplicate,
@@ -1196,6 +1326,8 @@ function PendingCard({
   onToggleSelect?: () => void;
   onCopy: () => void;
   onWhatsApp: () => void;
+  /** Selos de data (agenda), abaixo dos contadores. */
+  extra?: ReactNode;
 } & AdminActions) {
   return (
     <CardShell selected={selected} late={counter?.level === "late"}>
@@ -1224,7 +1356,7 @@ function PendingCard({
                 </a>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <AdminMenuItems onEdit={onEdit} onRegenerate={onRegenerate} onDuplicate={onDuplicate} onDelete={onDelete} />
+              <AdminMenuItems onSchedule={onSchedule} onEdit={onEdit} onRegenerate={onRegenerate} onDuplicate={onDuplicate} onDelete={onDelete} />
               <DropdownMenuSeparator />
               <DeleteMenuItem onDelete={onDelete} />
             </DropdownMenuContent>
@@ -1237,6 +1369,7 @@ function PendingCard({
           <DayCounter counter={counter} />
           <ExpiryBadge expiresAt={row.token_expires_at} />
         </div>
+        {extra}
         {lastReminderDays != null && (
           <span
             className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
@@ -1271,6 +1404,8 @@ function InProgressCard({
   onCopy,
   onWhatsApp,
   onView,
+  extra,
+  onSchedule,
   onEdit,
   onRegenerate,
   onDuplicate,
@@ -1283,6 +1418,8 @@ function InProgressCard({
   onCopy: () => void;
   onWhatsApp: () => void;
   onView: () => void;
+  /** Selos de data (agenda), abaixo dos contadores. */
+  extra?: ReactNode;
 } & AdminActions) {
   return (
     <CardShell selected={selected} late={counter?.level === "late"}>
@@ -1309,7 +1446,7 @@ function InProgressCard({
                 <MessageCircle className="h-4 w-4" /> Enviar por WhatsApp
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <AdminMenuItems onEdit={onEdit} onRegenerate={onRegenerate} onDuplicate={onDuplicate} onDelete={onDelete} />
+              <AdminMenuItems onSchedule={onSchedule} onEdit={onEdit} onRegenerate={onRegenerate} onDuplicate={onDuplicate} onDelete={onDelete} />
               <DropdownMenuSeparator />
               <DeleteMenuItem onDelete={onDelete} />
             </DropdownMenuContent>
@@ -1321,11 +1458,96 @@ function InProgressCard({
           <DayCounter counter={counter} />
           <ExpiryBadge expiresAt={row.token_expires_at} />
         </div>
+      {extra}
       <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
         <span className="inline-flex items-center gap-1">
           <Clock className="h-3 w-3" /> Atualizado {fmtDateTime(row.updated_at)}
         </span>
         <Button variant="ghost" size="sm" className="h-7 px-2 gap-1.5" onClick={onView}>
+          <Eye className="h-3.5 w-3.5" /> Ver
+        </Button>
+      </div>
+    </CardShell>
+  );
+}
+
+/** Card das etapas da equipe (configurar no sistema e treinamento): checklist e datas. */
+function StageCard({
+  row,
+  today,
+  sinceDays,
+  selected,
+  onToggleSelect,
+  onView,
+  onImplant,
+  onSchedule,
+  onEdit,
+  onDuplicate,
+  onDelete,
+}: {
+  row: Row;
+  today: string;
+  /** Dias desde que o contador concluiu. */
+  sinceDays: number | null;
+  selected?: boolean;
+  onToggleSelect: () => void;
+  onView: () => void;
+  onImplant: () => void;
+} & Omit<AdminActions, "onRegenerate">) {
+  const feitos = IMPLANTATION_ITEMS.filter((k) => row.implantation_checklist?.[k]).length;
+  const isNew = useIsUnread()(row);
+  const late = scheduleChips(row, today).some((c) => c.level === "late");
+  const open = () => {
+    markConclusionSeen(row.id);
+    onView();
+  };
+  return (
+    <CardShell selected={selected} late={late}>
+      <CardHeader
+        row={row}
+        selected={selected}
+        onToggleSelect={onToggleSelect}
+        menu={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="Ações">
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={open}>
+                <Eye className="h-4 w-4" /> Ver formulário
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onImplant}>
+                <ListChecks className="h-4 w-4" /> Checklist de implantação
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <AdminMenuItems onSchedule={onSchedule} onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
+              <DropdownMenuSeparator />
+              <DeleteMenuItem onDelete={onDelete} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+      />
+      <TypeBadges row={row} />
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+        {isNew && (
+          <span className="rounded bg-primary px-1 py-px text-[9px] font-bold uppercase tracking-wide text-primary-foreground">
+            Novo
+          </span>
+        )}
+        {sinceDays !== null && (
+          <span className="inline-flex items-center gap-1" title={`Concluído pelo contador em ${fmtDateTime(row.completed_at ?? row.updated_at)}`}>
+            <Clock className="h-3 w-3" /> Formulário chegou há {fmtDays(sinceDays)}
+          </span>
+        )}
+      </div>
+      <ScheduleChips row={row} today={today} onOpen={onSchedule ?? onImplant} />
+      <div className="flex gap-1.5 pt-1">
+        <Button variant="outline" size="sm" className="flex-1 gap-1.5" onClick={onImplant}>
+          <ListChecks className="h-3.5 w-3.5" /> Checklist {feitos}/{IMPLANTATION_ITEMS.length}
+        </Button>
+        <Button variant="ghost" size="sm" className="gap-1.5" onClick={open}>
           <Eye className="h-3.5 w-3.5" /> Ver
         </Button>
       </div>

@@ -565,6 +565,10 @@ type Followup = {
   reminder_count: number;
   implantation_checklist: Record<string, boolean>;
   implanted_at: string | null;
+  due_date: string | null;
+  next_contact_on: string | null;
+  next_contact_note: string | null;
+  training_at: string | null;
 };
 
 // As tabelas novas ainda não estão nos tipos gerados do Supabase (types.ts): cliente sem tipagem só aqui.
@@ -577,7 +581,16 @@ async function attachFollowups(sb: UntypedClient, rows: BoardRow[]): Promise<Boa
   const get = (id: string) => {
     let f = extra.get(id);
     if (!f) {
-      f = { last_reminder_at: null, reminder_count: 0, implantation_checklist: {}, implanted_at: null };
+      f = {
+        last_reminder_at: null,
+        reminder_count: 0,
+        implantation_checklist: {},
+        implanted_at: null,
+        due_date: null,
+        next_contact_on: null,
+        next_contact_note: null,
+        training_at: null,
+      };
       extra.set(id, f);
     }
     return f;
@@ -613,6 +626,22 @@ async function attachFollowups(sb: UntypedClient, rows: BoardRow[]): Promise<Boa
     }
   } catch {
     // tabela ainda não criada: o quadro segue sem esses dados
+  }
+  try {
+    const { data, error } = await sb
+      .from("parameterization_schedule")
+      .select("parameterization_id, due_date, next_contact_on, next_contact_note, training_at");
+    if (!error && data) {
+      for (const r of data) {
+        const f = get(r.parameterization_id);
+        f.due_date = r.due_date ?? null;
+        f.next_contact_on = r.next_contact_on ?? null;
+        f.next_contact_note = r.next_contact_note ?? null;
+        f.training_at = r.training_at ?? null;
+      }
+    }
+  } catch {
+    // tabela ainda não criada (migração 20261218150000): o quadro segue sem as datas
   }
   return rows.map((row) => ({ ...row, ...(extra.get(row.id) ?? {}) }));
 }
@@ -693,4 +722,60 @@ export const saveParameterizationImplantation = createServerFn({ method: "POST" 
       saveLocalStore(store);
     }
     return { implanted_at: implantedAt };
+  });
+
+// Agenda do quadro (migração 20261218150000): prazo de entrega, próximo contato e treinamento.
+const isoDay = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida")
+  .nullable();
+
+export const saveParameterizationSchedule = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        id: z.string().uuid(),
+        due_date: isoDay,
+        next_contact_on: isoDay,
+        next_contact_note: z.string().trim().max(280).nullable(),
+        training_at: z.string().datetime({ offset: true }).nullable(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ context, data }) => {
+    await assertAdmin(context.userId);
+    const values = {
+      due_date: data.due_date,
+      next_contact_on: data.next_contact_on,
+      next_contact_note: data.next_contact_note || null,
+      training_at: data.training_at,
+    };
+    if (isSupabaseAdminConfigured()) {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { error } = await (supabaseAdmin as unknown as UntypedClient).from("parameterization_schedule").upsert({
+        parameterization_id: data.id,
+        ...values,
+        updated_by: toValidUuidOrNull(context.userId),
+        updated_at: new Date().toISOString(),
+      });
+      if (error) {
+        console.error("[agenda] falha ao salvar datas:", error.code, error.message);
+        setResponseStatus(503);
+        if (error.code === "42P01" || error.code === "PGRST205") {
+          throw new Error(
+            "Datas indisponíveis: a tabela parameterization_schedule não existe no Supabase. Aplique a migração 20261218150000 no SQL Editor.",
+          );
+        }
+        throw new Error(`Não foi possível salvar as datas (código ${error.code ?? "desconhecido"}).`);
+      }
+      return values;
+    }
+    const store = getLocalStore();
+    const row = store.find((r) => r.id === data.id);
+    if (row) {
+      Object.assign(row, values);
+      saveLocalStore(store);
+    }
+    return values;
   });

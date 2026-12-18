@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { pageTitle } from "@/lib/seo";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   GraduationCap,
   Search,
@@ -318,7 +318,9 @@ ${Object.entries(c.conteudo)
                             <span className="font-bold uppercase tracking-wider text-[11px] block mb-1 text-muted-foreground">
                               {rotulo}
                             </span>
-                            <p className="leading-relaxed text-foreground/90">{desc}</p>
+                            <p className="leading-relaxed text-foreground/90">
+                              <InlineMarkdown text={desc} />
+                            </p>
                           </div>
                         ))}
                       </div>
@@ -405,7 +407,7 @@ ${Object.entries(c.conteudo)
                         Causa Provável
                       </h3>
                       <p className="text-xs md:text-sm text-foreground/90 leading-relaxed whitespace-pre-line">
-                        {r.causa_provavel}
+                        <InlineMarkdown text={r.causa_provavel} />
                       </p>
                     </div>
 
@@ -416,7 +418,7 @@ ${Object.entries(c.conteudo)
                         Diagnóstico & Resolução
                       </h3>
                       <p className="text-xs md:text-sm text-foreground/90 leading-relaxed whitespace-pre-line">
-                        {r.como_resolver}
+                        <InlineMarkdown text={r.como_resolver} />
                       </p>
                     </div>
 
@@ -427,7 +429,7 @@ ${Object.entries(c.conteudo)
                         Passo a Passo no ERP
                       </h3>
                       <p className="text-xs md:text-sm text-foreground/90 leading-relaxed whitespace-pre-line font-medium">
-                        {r.passo_a_passo_erp}
+                        <InlineMarkdown text={r.passo_a_passo_erp} />
                       </p>
                     </div>
                   </div>
@@ -438,5 +440,29 @@ ${Object.entries(c.conteudo)
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * A base de rejeições (src/data/sefaz-rejeicoes.json) usa **negrito** e `código` no texto,
+ * que antes aparecia cru na tela ("**não validou**"). Monta elementos React (sem innerHTML),
+ * então não abre brecha de XSS.
+ */
+function InlineMarkdown({ text }: { text: unknown }) {
+  if (typeof text !== "string") return <>{text as ReactNode}</>;
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return (
+    <>
+      {parts.map((p, i) => {
+        if (p.startsWith("**") && p.endsWith("**") && p.length > 4) return <strong key={i}>{p.slice(2, -2)}</strong>;
+        if (p.startsWith("`") && p.endsWith("`") && p.length > 2)
+          return (
+            <code key={i} className="rounded bg-muted px-1 py-px font-mono text-[0.9em]">
+              {p.slice(1, -1)}
+            </code>
+          );
+        return p;
+      })}
+    </>
   );
 }

@@ -306,6 +306,8 @@ function ParametrizacaoPage() {
   const [newIncludeBoleto, setNewIncludeBoleto] = useState(false);
   const [newContadorNome, setNewContadorNome] = useState("");
   const [newContadorTel, setNewContadorTel] = useState("");
+  // Prazo de entrega: nasce em hoje + 5 dias (máximo permitido).
+  const [newDueDate, setNewDueDate] = useState("");
   const [viewRow, setViewRow] = useState<Row | null>(null);
   const [editRow, setEditRow] = useState<Row | null>(null);
   const [search, setSearch] = useState("");
@@ -549,6 +551,7 @@ function ParametrizacaoPage() {
           include_boleto: newIncludeBoleto,
           contador_nome: newContadorNome.trim() || undefined,
           contador_telefone: newContadorTel || undefined,
+          due_date: newDueDate || addDays(today, 5),
         },
       });
       const url = buildPublicUrl(row.public_token);
@@ -567,6 +570,7 @@ function ParametrizacaoPage() {
       setNewIncludeBoleto(false);
       setNewContadorNome("");
       setNewContadorTel("");
+      setNewDueDate("");
       refetch();
     } catch (e: any) {
       win?.close();
@@ -1149,6 +1153,22 @@ function ParametrizacaoPage() {
               </div>
               <p className="sm:col-span-2 -mt-1 text-[11px] text-muted-foreground">
                 Com o WhatsApp, o link e as cobranças vão direto para a conversa do contador.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="new_due_date">Prazo de entrega</Label>
+              <Input
+                id="new_due_date"
+                type="date"
+                min={today}
+                max={addDays(today, 5)}
+                value={newDueDate || addDays(today, 5)}
+                onChange={(e) => setNewDueDate(e.target.value)}
+                className="sm:w-48"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                No máximo 5 dias a partir de hoje. O card já nasce com esse prazo e fica vermelho no dia.
               </p>
             </div>
           </div>

@@ -108,6 +108,23 @@ const contadorTelefone = z
   .refine((d) => d.length === 10 || d.length === 11, "Informe o WhatsApp com DDD (10 ou 11 dígitos).")
   .transform((d) => (d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`));
 
+/** Prazo de entrega padrão e máximo de um processo novo, em dias corridos a partir da criação. */
+const PRAZO_MAX_DIAS = 5;
+
+/**
+ * Prazo do card na criação: o dia pedido pelo navegador (fuso local da equipe) ou hoje + 5.
+ * Recusa data no passado ou além de 5 dias (1 dia de folga para a diferença de fuso do servidor).
+ */
+function prazoDeEntrega(pedido?: string): string {
+  const dia = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  if (!pedido) return dia(PRAZO_MAX_DIAS);
+  if (pedido < dia(-1) || pedido > dia(PRAZO_MAX_DIAS + 1)) {
+    setResponseStatus(400);
+    throw new Error(`O prazo de entrega deve ser de no máximo ${PRAZO_MAX_DIAS} dias a partir de hoje.`);
+  }
+  return pedido;
+}
+
 export const createParameterization = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
@@ -117,12 +134,15 @@ export const createParameterization = createServerFn({ method: "POST" })
       include_boleto: z.boolean().optional(),
       contador_nome: z.string().trim().max(120).optional(),
       contador_telefone: contadorTelefone.optional(),
+      /** Prazo de entrega (dia local do navegador, "AAAA-MM-DD"): no máximo PRAZO_MAX_DIAS após hoje. */
+      due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     }).parse(d),
   )
   .handler(async ({ context, data }) => {
     const userId = context.userId;
     await assertAdmin(userId);
     const primary = primaryFromTypes(data.form_types);
+    const dueDate = prazoDeEntrega(data.due_date);
     // Contato do contador informado pela equipe: vai para o cadastro (o contador vê já preenchido)
     // e a cobrança pelo WhatsApp abre direto na conversa dele.
     const contato = {
@@ -161,7 +181,12 @@ export const createParameterization = createServerFn({ method: "POST" })
         if (error) {
           console.error("[createParameterization] Supabase insert error:", error);
         } else if (row) {
-          return row;
+          // Prazo já nasce com o card. Se a gravação falhar, o processo continua criado (sem prazo).
+          const { error: schedErr } = await (supabaseAdmin as unknown as UntypedClient)
+            .from("parameterization_schedule")
+            .upsert({ parameterization_id: row.id, due_date: dueDate, updated_by: toValidUuidOrNull(userId) });
+          if (schedErr) console.error("[createParameterization] prazo não gravado:", schedErr.code, schedErr.message);
+          return { ...row, due_date: schedErr ? null : dueDate };
         }
       } catch (e) {
         console.error("[createParameterization] Supabase exception:", e);
@@ -169,7 +194,7 @@ export const createParameterization = createServerFn({ method: "POST" })
     }
 
     const localStore = getLocalStore();
-    localStore.unshift(newRecord);
+    localStore.unshift({ ...newRecord, due_date: dueDate });
     saveLocalStore(localStore);
     return newRecord;
   });

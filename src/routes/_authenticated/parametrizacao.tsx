@@ -690,7 +690,7 @@ function ParametrizacaoPage() {
             Carregando quadro...
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-[1.25fr_1.25fr_1fr] gap-4 pb-24 items-start">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1.25fr)_minmax(0,1fr)] gap-4 pb-24 items-start">
             <KanbanColumn
               title="Aguardando Contador"
               subtitle="Link gerado, ainda não acessado"
@@ -1018,7 +1018,7 @@ function KanbanColumn({
 
   return (
     <div
-      className={`sc-glass rounded-xl border bg-card/60 flex flex-col min-h-[400px] md:h-[calc(100dvh-7rem)] transition-[border-color,box-shadow] duration-300 ${
+      className={`sc-glass rounded-xl border bg-card/60 flex flex-col min-w-0 min-h-[400px] md:h-[calc(100dvh-7rem)] transition-[border-color,box-shadow] duration-300 ${
         active ? "border-primary/70 ring-1 ring-primary/40" : ""
       }`}
     >
@@ -1042,7 +1042,7 @@ function KanbanColumn({
         </div>
       </div>
       <div className="relative flex-1 min-h-0">
-        <div ref={bodyRef} onScroll={recount} className="relative h-full overflow-y-auto p-3 space-y-2.5">
+        <div ref={bodyRef} onScroll={recount} className="relative h-full overflow-y-auto overflow-x-hidden p-3 space-y-2.5">
           {children}
         </div>
         {below > 0 && (
@@ -1125,7 +1125,9 @@ function CardHeader({
         />
       )}
       <div className="min-w-0 flex-1">
-        <p className="font-semibold text-sm truncate">{row.client_name}</p>
+        <p className="font-semibold text-sm leading-snug line-clamp-2 break-words" title={row.client_name}>
+          {row.client_name}
+        </p>
         <p className="text-[11px] text-muted-foreground mt-0.5">
           Criado em {fmtDateTime(row.created_at)}
         </p>
@@ -1440,37 +1442,45 @@ function DoneRow({
   const types = (Array.isArray(rawTypes) ? rawTypes : [rawTypes]).filter(Boolean) as FormType[];
   return (
     <li
-      className={`group flex items-center gap-2 px-2 py-1.5 text-xs hover:bg-muted/50 ${selected ? "bg-primary/5" : ""}`}
+      className={`group flex items-start gap-2 px-2 py-1.5 text-xs hover:bg-muted/50 ${selected ? "bg-primary/5" : ""}`}
     >
-      <Checkbox checked={!!selected} onCheckedChange={onToggleSelect} aria-label="Selecionar cadastro" />
-      <button
-        type="button"
-        onClick={onView}
-        className="min-w-0 flex-1 text-left"
-        title={`Concluído em ${fmtDateTime(row.completed_at ?? row.updated_at)}`}
-      >
-        <span className="block truncate font-medium">{row.client_name}</span>
-        <span className="block truncate text-[10px] text-muted-foreground">
-          {types.map((t) => TYPE_LABELS[t] ?? t).join(" · ")}
-        </span>
-      </button>
-      <button
-        type="button"
-        onClick={onImplant}
-        className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
-          row.implanted_at
-            ? "border-(--sc-green)/45 bg-(--sc-green)/10 text-(--sc-green)"
-            : "border-border text-muted-foreground hover:text-foreground"
-        }`}
-        title={row.implanted_at ? `Implantado em ${fmtDateTime(row.implanted_at)}` : "Abrir checklist de implantação"}
-      >
-        {row.implanted_at ? "Implantado" : `${feitos}/${IMPLANTATION_ITEMS.length}`}
-      </button>
-      {counter && (
-        <span className="shrink-0 text-[11px] text-muted-foreground" title={counter.label}>
-          {counter.days === 0 ? "<1d" : `${counter.days}d`}
-        </span>
-      )}
+      <Checkbox checked={!!selected} onCheckedChange={onToggleSelect} aria-label="Selecionar cadastro" className="mt-0.5" />
+      <div className="min-w-0 flex-1">
+        <button
+          type="button"
+          onClick={onView}
+          className="w-full text-left font-medium leading-snug line-clamp-2 break-words hover:underline"
+          title={row.client_name}
+        >
+          {row.client_name}
+        </button>
+        <div className="mt-0.5 flex items-center gap-1.5">
+          <span className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">
+            {types.map((t) => TYPE_LABELS[t] ?? t).join(" · ")}
+          </span>
+          <button
+            type="button"
+            onClick={onImplant}
+            className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10px] font-medium ${
+              row.implanted_at
+                ? "border-(--sc-green)/45 bg-(--sc-green)/10 text-(--sc-green)"
+                : "border-border text-muted-foreground hover:text-foreground"
+            }`}
+            title={row.implanted_at ? `Implantado em ${fmtDateTime(row.implanted_at)}` : "Abrir checklist de implantação"}
+          >
+            <ListChecks className="h-3 w-3" />
+            {row.implanted_at ? "Implantado" : `${feitos}/${IMPLANTATION_ITEMS.length}`}
+          </button>
+          {counter && (
+            <span
+              className="shrink-0 text-[10px] text-muted-foreground"
+              title={`${counter.label} · concluído em ${fmtDateTime(row.completed_at ?? row.updated_at)}`}
+            >
+              {counter.days === 0 ? "<1d" : `${counter.days}d`}
+            </span>
+          )}
+        </div>
+      </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Ações">

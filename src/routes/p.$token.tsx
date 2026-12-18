@@ -449,6 +449,10 @@ function PublicForm() {
 
   // Cadastro Global da Empresa (compartilhado entre todos os módulos)
   const [empresa, setEmpresa] = useState<EmpresaGlobal>({});
+  // Último valor conhecido da empresa, inclusive de várias alterações no mesmo instante
+  // (a busca de CNPJ preenche 3 campos de uma vez).
+  const empresaRef = useRef<EmpresaGlobal>({});
+  empresaRef.current = empresa;
   const [empresaSubmitted, setEmpresaSubmitted] = useState(false);
   const empresaSummaryRef = useRef<HTMLDivElement | null>(null);
 
@@ -559,6 +563,7 @@ function PublicForm() {
 
         setModulesSelected(mods);
         setEmpresa(empresaGlobal);
+        empresaRef.current = empresaGlobal;
         setNfeData(nfe);
         setMdfeData(mdfe);
         setNfseData(nfse);
@@ -684,7 +689,12 @@ function PublicForm() {
   }
 
   function updateEmpresa<K extends keyof EmpresaGlobal>(key: K, value: EmpresaGlobal[K]) {
-    setEmpresa((prev) => ({ ...prev, [key]: value }));
+    // Antes só mudava a tela: o cadastro da empresa (inclusive certificado e senha) se perdia
+    // ao recarregar a página antes de "Continuar". Agora entra no autosave como os módulos.
+    const next = { ...empresaRef.current, [key]: value };
+    empresaRef.current = next;
+    setEmpresa(next);
+    save({ empresa: next });
   }
 
   // Wrappers que aceitam tanto chaves específicas do módulo quanto chaves de empresa.

@@ -82,7 +82,10 @@ import {
   IMPLANTATION_ITEMS,
   saveParameterizationSchedule,
 } from "@/lib/parameterizations.functions";
+import { CobrancaDialog, cobrancaText, contadorContato, linkExpirado } from "@/components/parametrizacao/board-cobranca";
 import {
+  addDays,
+  daysUntil,
   localDay,
   scheduleChips,
   ScheduleChips,
@@ -133,6 +136,7 @@ type Row = {
   next_contact_on?: string | null;
   next_contact_note?: string | null;
   training_at?: string | null;
+  training_by?: string | null;
   form_data: Record<string, unknown>;
 };
 
@@ -285,6 +289,7 @@ function ParametrizacaoPage() {
   const scheduleFn = useServerFn(saveParameterizationSchedule);
   const [implRow, setImplRow] = useState<Row | null>(null);
   const [schedRow, setSchedRow] = useState<Row | null>(null);
+  const [cobrancaQueue, setCobrancaQueue] = useState<Row[] | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [openCreate, setOpenCreate] = useState(false);
   const [newName, setNewName] = useState("");
@@ -373,10 +378,12 @@ function ParametrizacaoPage() {
   useEffect(() => {
     const tryOpen = () => {
       if (!rows.length) return;
-      const id = takeOpenRequest();
-      if (!id) return;
-      const r = rows.find((x) => x.id === id);
-      if (r) setViewRow(r);
+      const req = takeOpenRequest();
+      if (!req) return;
+      const r = rows.find((x) => x.id === req.id);
+      if (!r) return;
+      if (req.intent === "agendar") setSchedRow(r);
+      else setViewRow(r);
     };
     tryOpen();
     return subscribeNotices(tryOpen);
@@ -411,6 +418,54 @@ function ParametrizacaoPage() {
     },
     [now],
   );
+  // Fila de cobrança: contador parado há 2+ dias e sem retorno marcado para depois de hoje.
+  const cobrancaFila = useMemo(
+    () =>
+      rows
+        .filter((r) => r.status !== "concluido")
+        .filter((r) => (stalledDays(r) ?? 0) >= 2)
+        .filter((r) => !r.next_contact_on || daysUntil(r.next_contact_on, today) <= 0)
+        .sort((a, b) => (stalledDays(b) ?? 0) - (stalledDays(a) ?? 0)),
+    [rows, stalledDays, today],
+  );
+
+  /** Abre o WhatsApp do contador com a mensagem pronta, registra o lembrete e agenda o retorno em 2 dias. */
+  async function cobrar(r: Row) {
+    // A janela abre já no clique (senão o navegador bloqueia) e recebe o endereço depois.
+    const win = window.open("", "_blank");
+    try {
+      let token = r.public_token;
+      if (linkExpirado(r)) {
+        const novo = (await regenFn({ data: { id: r.id, reopen: false } })) as { public_token: string };
+        token = novo.public_token;
+      }
+      const texto = encodeURIComponent(cobrancaText(r, buildPublicUrl(token)));
+      const { telefone } = contadorContato(r);
+      const url = telefone ? `https://wa.me/${telefone}?text=${texto}` : `https://wa.me/?text=${texto}`;
+      if (win) {
+        win.opener = null;
+        win.location.href = url;
+      } else {
+        window.open(url, "_blank", "noopener");
+      }
+      recordReminder(r.id);
+      await scheduleFn({
+        data: {
+          id: r.id,
+          due_date: r.due_date ?? null,
+          next_contact_on: addDays(today, 2),
+          next_contact_note: "Cobrado pelo WhatsApp: ver se respondeu",
+          training_at: r.training_at ?? null,
+          training_by: r.training_by ?? null,
+        },
+      });
+      refetch();
+    } catch (e) {
+      win?.close();
+      throw e;
+    }
+  }
+
   const lateInStage = useCallback(
     (r: Row) =>
       cardCounter(r, now)?.level === "late" && r.status !== "concluido"
@@ -659,7 +714,14 @@ function ParametrizacaoPage() {
         </header>
 
         {!isLoading && (
-          <TodayPanel rows={rows} today={today} stalledDays={stalledDays} onOpen={(r) => setSchedRow(r as Row)} />
+          <TodayPanel
+            rows={rows}
+            today={today}
+            stalledDays={stalledDays}
+            onOpen={(r) => setSchedRow(r as Row)}
+            cobrarCount={cobrancaFila.length}
+            onCobrar={() => setCobrancaQueue(cobrancaFila)}
+          />
         )}
 
         {!isLoading && (
@@ -888,6 +950,15 @@ function ParametrizacaoPage() {
         </AlertDialogContent>
       </AlertDialog>
 
+
+      <CobrancaDialog
+        open={!!cobrancaQueue}
+        queue={cobrancaQueue ?? []}
+        stalledDays={stalledDays}
+        previewUrl={(r) => (linkExpirado(r) ? "(link novo)" : buildPublicUrl(r.public_token))}
+        onSend={cobrar}
+        onClose={() => setCobrancaQueue(null)}
+      />
 
       <ScheduleDialog
         row={schedRow}

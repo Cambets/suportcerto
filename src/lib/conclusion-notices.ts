@@ -132,20 +132,23 @@ export function setNoticePrefs(patch: Partial<NoticePrefs>) {
 
 // Fica no sessionStorage (e não numa variável) para sobreviver à troca de página e a recarregamentos.
 const OPEN_KEY = "sc-param-abrir";
-export function requestOpenParameterization(id: string) {
+export type OpenIntent = "ver" | "agendar";
+export function requestOpenParameterization(id: string, intent: OpenIntent = "ver") {
   try {
-    sessionStorage.setItem(OPEN_KEY, id);
+    sessionStorage.setItem(OPEN_KEY, `${intent}:${id}`);
   } catch {
     // sem sessionStorage: só navega para o quadro
   }
   window.dispatchEvent(new Event(EVENT));
 }
 /** Consome o pedido (uma vez só). */
-export function takeOpenRequest(): string | null {
+export function takeOpenRequest(): { id: string; intent: OpenIntent } | null {
   try {
-    const id = sessionStorage.getItem(OPEN_KEY);
-    if (id) sessionStorage.removeItem(OPEN_KEY);
-    return id;
+    const raw = sessionStorage.getItem(OPEN_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(OPEN_KEY);
+    const [intent, id] = raw.includes(":") ? raw.split(":", 2) : ["ver", raw];
+    return { id, intent: intent === "agendar" ? "agendar" : "ver" };
   } catch {
     return null;
   }

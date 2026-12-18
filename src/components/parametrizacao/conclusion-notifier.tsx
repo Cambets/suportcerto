@@ -97,10 +97,10 @@ export function ConclusionNotifier({ enabled }: { enabled: boolean }) {
   const isUnread = useIsUnread();
   const prefs = useNoticePrefs();
   const unread = useMemo(() => concludedByContador(rows).filter(isUnread), [rows, isUnread]);
-  const openRef = useRef<(id: string) => void>(() => {});
-  openRef.current = (id: string) => {
+  const openRef = useRef<(id: string, intent?: "ver" | "agendar") => void>(() => {});
+  openRef.current = (id: string, intent: "ver" | "agendar" = "ver") => {
     markConclusionSeen(id);
-    requestOpenParameterization(id);
+    requestOpenParameterization(id, intent);
     navigate({ to: "/parametrizacao" });
   };
 
@@ -125,8 +125,9 @@ export function ConclusionNotifier({ enabled }: { enabled: boolean }) {
     if (fresh.length <= 3) {
       for (const r of fresh) {
         toast.success(`${r.client_name} concluiu a parametrização`, {
-          description: `Formulário assinado e enviado pelo contador (${fmtWhen(r.completed_at)}).`,
-          action: { label: "Ver", onClick: () => openRef.current(r.id) },
+          description: `Formulário enviado pelo contador (${fmtWhen(r.completed_at)}). Próximo passo: agendar o treinamento.`,
+          action: { label: "Agendar treino", onClick: () => openRef.current(r.id, "agendar") },
+          cancel: { label: "Ver", onClick: () => openRef.current(r.id) },
           duration: 15_000,
         });
       }

@@ -38,7 +38,23 @@ export type AgendaRow = {
   next_contact_on?: string | null;
   next_contact_note?: string | null;
   training_at?: string | null;
+  /** Quem da equipe vai dar o treinamento (texto livre). */
+  training_by?: string | null;
+  completed_at?: string | null;
+  updated_at?: string;
 };
+
+/**
+ * Processo que acabou de ser concluído pelo contador e ainda não tem treinamento marcado.
+ * Janela de 30 dias para não encher o painel com processos antigos (de antes da agenda existir).
+ */
+export function needsTrainingDate(row: AgendaRow, today: string): boolean {
+  if (row.status !== "concluido" || row.implanted_at || row.training_at) return false;
+  if (row.implantation_checklist?.cliente) return false;
+  const done = row.completed_at ?? row.updated_at;
+  if (!done) return false;
+  return daysUntil(localDay(new Date(done)), today) >= -30;
+}
 
 export type Stage = "aguardando" | "preenchendo" | "configurar" | "treinamento" | "implantado";
 
@@ -65,12 +81,12 @@ export const STAGE_META: Record<Stage, { title: string; subtitle: string; dot: s
     dot: "bg-(--sc-yellow)",
   },
   configurar: {
-    title: "Configurar no sistema",
+    title: "Concluído pelo contador",
     subtitle: "Formulário chegou: certificado, numeração e regras",
     dot: "bg-primary",
   },
   treinamento: {
-    title: "Treinamento",
+    title: "Concluído · sistema configurado",
     subtitle: "Sistema pronto: agendar e treinar o cliente",
     dot: "bg-sky-500",
   },
@@ -93,7 +109,7 @@ export function daysUntil(day: string, today: string): number {
   return Math.round((Date.parse(`${day}T12:00:00`) - Date.parse(`${today}T12:00:00`)) / DAY_MS);
 }
 
-function addDays(today: string, n: number) {
+export function addDays(today: string, n: number) {
   const d = new Date(`${today}T12:00:00`);
   d.setDate(d.getDate() + n);
   return localDay(d);
@@ -180,23 +196,24 @@ export function scheduleChips(row: AgendaRow, today: string): Chip[] {
       Icon: GraduationCap,
       level: n < 0 ? "late" : n === 0 ? "warn" : "normal",
       text:
-        n < 0
+        (n < 0
           ? `Treinamento era ${fmtDay(day)}: marcar feito?`
           : n === 0
             ? `Treinamento hoje ${fmtTraining(row.training_at).split(" ")[1]}`
-            : `Treinamento ${fmtTraining(row.training_at)}`,
+            : `Treinamento ${fmtTraining(row.training_at)}`) +
+        (row.training_by ? ` · ${row.training_by}` : ""),
       title:
         n < 0
           ? 'A data passou e o item "Treinamento com o cliente" do checklist não foi marcado.'
           : `Treinamento marcado para ${fmtTraining(row.training_at)}`,
     });
-  } else if (stage === "treinamento" && !row.training_at) {
+  } else if (needsTrainingDate(row, today)) {
     out.push({
       key: "treino",
       Icon: GraduationCap,
       level: "todo",
       text: "Agendar treinamento",
-      title: "O sistema está configurado: falta marcar a data do treinamento com o cliente.",
+      title: "O contador concluiu: combine o treinamento com o cliente e marque a data.",
     });
   }
   return out;
@@ -306,8 +323,7 @@ export function todayItems(
             n === 0 ? `hoje ${fmtTraining(r.training_at).split(" ")[1]}` : "passou: marcar feito?",
         });
     }
-    if (stage === "treinamento" && !r.training_at)
-      items.push({ kind: "agendar", row: r, text: "sem data" });
+    if (needsTrainingDate(r, today)) items.push({ kind: "agendar", row: r, text: "sem data" });
     // Card parado há 3+ dias nas etapas do contador e sem próximo contato marcado
     // (se houver contato marcado, ele já aparece em "Cobrar hoje" no dia certo).
     const dias = stalledDays(r);
@@ -331,11 +347,16 @@ export function TodayPanel({
   today,
   stalledDays,
   onOpen,
+  cobrarCount = 0,
+  onCobrar,
 }: {
   rows: AgendaRow[];
   today: string;
   stalledDays: (r: AgendaRow) => number | null;
   onOpen: (row: AgendaRow) => void;
+  /** Contadores na fila de cobrança (parados 2+ dias, sem retorno marcado para depois de hoje). */
+  cobrarCount?: number;
+  onCobrar?: () => void;
 }) {
   const items = useMemo(() => todayItems(rows, today, stalledDays), [rows, today, stalledDays]);
   const [kind, setKind] = useState<TodayKind | "all">("all");
@@ -358,6 +379,12 @@ export function TodayPanel({
         <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold">
           <Sun className="h-4 w-4 text-(--sc-yellow)" /> Hoje
         </h2>
+        {onCobrar && cobrarCount > 0 && (
+          <Button size="sm" className="h-7 gap-1.5 rounded-full px-3 text-xs" onClick={onCobrar}>
+            <Phone className="h-3.5 w-3.5" /> Cobrar {cobrarCount} contador
+            {cobrarCount === 1 ? "" : "es"} em sequência
+          </Button>
+        )}
         {items.length === 0 ? (
           <span className="text-xs text-muted-foreground">
             Nada vencendo hoje e nenhum processo parado sem data de retorno.
@@ -435,7 +462,13 @@ export type ScheduleValues = {
   next_contact_on: string | null;
   next_contact_note: string | null;
   training_at: string | null;
+  training_by: string | null;
 };
+
+/** Mensagem para o cliente escolher horários do treinamento (combinado pelo WhatsApp). */
+export function trainingInviteText(clientName: string) {
+  return `Olá! A parametrização fiscal da ${clientName} foi concluída e o sistema já está sendo configurado. Vamos agendar o treinamento: quais 2 ou 3 horários ficam bons para você nos próximos dias? (manhã ou tarde)`;
+}
 
 export function ScheduleDialog({
   row,
@@ -452,6 +485,7 @@ export function ScheduleDialog({
   const [contact, setContact] = useState("");
   const [note, setNote] = useState("");
   const [training, setTraining] = useState("");
+  const [trainer, setTrainer] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -460,6 +494,7 @@ export function ScheduleDialog({
     setContact(row.next_contact_on ?? "");
     setNote(row.next_contact_note ?? "");
     setTraining(toDatetimeLocal(row.training_at));
+    setTrainer(row.training_by ?? "");
   }, [row]);
 
   const stage = row ? boardStage(row) : null;
@@ -477,6 +512,7 @@ export function ScheduleDialog({
         next_contact_on: contact || null,
         next_contact_note: note.trim() || null,
         training_at: training ? new Date(training).toISOString() : null,
+        training_by: trainer.trim() || null,
       });
     } finally {
       setSaving(false);
@@ -551,8 +587,33 @@ export function ScheduleDialog({
               value={training}
               onChange={(e) => setTraining(e.target.value)}
             />
+            <Input
+              aria-label="Quem vai dar o treinamento"
+              placeholder="Quem vai treinar (ex.: Ana)"
+              value={trainer}
+              maxLength={80}
+              onChange={(e) => setTrainer(e.target.value)}
+            />
+            {row && row.status === "concluido" && !training && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full gap-1.5 text-(--sc-green) hover:text-(--sc-green)"
+                onClick={() =>
+                  window.open(
+                    `https://wa.me/?text=${encodeURIComponent(trainingInviteText(row.client_name))}`,
+                    "_blank",
+                    "noopener",
+                  )
+                }
+              >
+                <Phone className="h-3.5 w-3.5" /> Pedir horários ao cliente pelo WhatsApp
+              </Button>
+            )}
             <p className="text-[11px] text-muted-foreground">
-              Depois do treinamento, marque "Treinamento com o cliente" no checklist de implantação.
+              Quando o cliente responder, marque aqui. Depois do treinamento, marque "Treinamento
+              com o cliente" no checklist de implantação.
             </p>
           </div>
         </div>

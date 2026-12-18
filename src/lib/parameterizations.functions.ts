@@ -569,6 +569,7 @@ type Followup = {
   next_contact_on: string | null;
   next_contact_note: string | null;
   training_at: string | null;
+  training_by: string | null;
 };
 
 // As tabelas novas ainda não estão nos tipos gerados do Supabase (types.ts): cliente sem tipagem só aqui.
@@ -590,6 +591,7 @@ async function attachFollowups(sb: UntypedClient, rows: BoardRow[]): Promise<Boa
         next_contact_on: null,
         next_contact_note: null,
         training_at: null,
+        training_by: null,
       };
       extra.set(id, f);
     }
@@ -630,7 +632,8 @@ async function attachFollowups(sb: UntypedClient, rows: BoardRow[]): Promise<Boa
   try {
     const { data, error } = await sb
       .from("parameterization_schedule")
-      .select("parameterization_id, due_date, next_contact_on, next_contact_note, training_at");
+      // "*": continua lendo as datas mesmo se a coluna training_by (20261218200000) ainda não existir.
+      .select("*");
     if (!error && data) {
       for (const r of data) {
         const f = get(r.parameterization_id);
@@ -638,6 +641,7 @@ async function attachFollowups(sb: UntypedClient, rows: BoardRow[]): Promise<Boa
         f.next_contact_on = r.next_contact_on ?? null;
         f.next_contact_note = r.next_contact_note ?? null;
         f.training_at = r.training_at ?? null;
+        f.training_by = r.training_by ?? null;
       }
     }
   } catch {
@@ -740,6 +744,7 @@ export const saveParameterizationSchedule = createServerFn({ method: "POST" })
         next_contact_on: isoDay,
         next_contact_note: z.string().trim().max(280).nullable(),
         training_at: z.string().datetime({ offset: true }).nullable(),
+        training_by: z.string().trim().max(80).nullable().optional(),
       })
       .parse(d),
   )
@@ -750,6 +755,7 @@ export const saveParameterizationSchedule = createServerFn({ method: "POST" })
       next_contact_on: data.next_contact_on,
       next_contact_note: data.next_contact_note || null,
       training_at: data.training_at,
+      training_by: data.training_by || null,
     };
     if (isSupabaseAdminConfigured()) {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");

@@ -68,7 +68,7 @@ export const PurpleParticleOrb: React.FC<PurpleParticleOrbProps> = ({
       const u = i / letterParticlesCount; // 0 to 1
       let sx = 0;
       let sy = 0;
-      let sz = (Math.random() - 0.5) * 55; // 3D depth thickness
+      const sz = (Math.random() - 0.5) * 55; // 3D depth thickness
 
       if (u < 0.45) {
         // Upper curve of S: from right top (arc around (0, -0.45))

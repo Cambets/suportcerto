@@ -475,7 +475,7 @@ export const uploadCertificateByToken = createServerFn({ method: "POST" })
       );
     }
     if (binary.byteLength > 10 * 1024 * 1024) throw new Error("Arquivo maior que 10 MB");
-    const safeName = data.file_name.replace(/[^\w.\-]+/g, "_");
+    const safeName = data.file_name.replace(/[^\w.-]+/g, "_");
     const certPath = `${currentRecord.id}/${Date.now()}_${safeName}`;
 
     if (isSupabaseAdminConfigured()) {
@@ -493,7 +493,7 @@ export const uploadCertificateByToken = createServerFn({ method: "POST" })
           }
         } catch {}
 
-        let { error: upErr } = await supabaseAdmin.storage
+        const { error: upErr } = await supabaseAdmin.storage
           .from(CERT_BUCKET)
           .upload(certPath, binary, { contentType: "application/x-pkcs12", upsert: true });
 

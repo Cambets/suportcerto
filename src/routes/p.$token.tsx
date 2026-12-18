@@ -496,7 +496,7 @@ function PublicForm() {
         const fd = (row.form_data ?? {}) as StoredFormData;
 
         // Carrega novo formato
-        let rawMods = (fd as any)?.modules_selected;
+        const rawMods = (fd as any)?.modules_selected;
         let mods: ModuleKey[] = [];
         if (Array.isArray(rawMods)) {
           mods = rawMods.filter(Boolean) as ModuleKey[];
@@ -512,7 +512,7 @@ function PublicForm() {
         let mdfe: MdfeData = (modulos.mdfe ?? fd.mdfe_data ?? {}) as MdfeData;
         let nfse: NfseData = (modulos.nfse ?? fd.nfse_data ?? {}) as NfseData;
         let cte: CteData = (modulos.cte ?? fd.cte_data ?? {}) as CteData;
-        let boleto: BoletoData = (modulos.boleto ?? fd.boleto_data ?? {}) as BoletoData;
+        const boleto: BoletoData = (modulos.boleto ?? fd.boleto_data ?? {}) as BoletoData;
 
         // Cadastro global: prioriza empresa_global, senão extrai do primeiro módulo com dados (legado)
         let empresaGlobal: EmpresaGlobal = fd.empresa_global ?? {};

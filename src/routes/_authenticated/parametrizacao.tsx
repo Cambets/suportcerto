@@ -1645,7 +1645,6 @@ const MODULE_ICONS: Record<string, LucideIcon> = {
 };
 
 function FormDataViewer({ data, formTypes, clientName }: { data: FormData; formTypes: FormType[]; clientName?: string }) {
-  // eslint-disable-next-line no-console
   console.log("[FormDataViewer] form_data:", data);
 
   // New nested structure with legacy fallback

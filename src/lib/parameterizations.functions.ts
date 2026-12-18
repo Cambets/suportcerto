@@ -508,10 +508,17 @@ export const uploadCertificateByToken = createServerFn({ method: "POST" })
         if (!upErr) {
           return { path: certPath, name: data.file_name, size: binary.byteLength };
         }
-      } catch {}
+        console.error("[certificado] upload recusado pelo Storage:", upErr.message);
+      } catch (e) {
+        console.error("[certificado] falha no upload:", e instanceof Error ? e.message : e);
+      }
+      // Com Supabase configurado (produção) não cai mais no disco local: na Vercel ele é /tmp,
+      // apagado entre execuções, e a tela dizia "enviado com segurança" para um arquivo perdido.
+      setResponseStatus(503);
+      throw new Error("Não conseguimos enviar o certificado agora. Tente de novo em alguns instantes.");
     }
 
-    // Fallback local
+    // Fallback local (só sem Supabase configurado, no desenvolvimento)
     try {
       const uploadsDir = process.env.VERCEL
         ? path.join("/tmp", ".local_uploads", "certificados", currentRecord.id)

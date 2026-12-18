@@ -81,8 +81,16 @@ import {
   saveParameterizationImplantation,
   IMPLANTATION_ITEMS,
   saveParameterizationSchedule,
+  setContadorContato,
 } from "@/lib/parameterizations.functions";
-import { CobrancaDialog, cobrancaText, contadorContato, linkExpirado } from "@/components/parametrizacao/board-cobranca";
+import {
+  CobrancaDialog,
+  cobrancaText,
+  contadorContato,
+  formatTelefone,
+  linkExpirado,
+  telefoneValido,
+} from "@/components/parametrizacao/board-cobranca";
 import {
   addDays,
   daysUntil,
@@ -287,6 +295,7 @@ function ParametrizacaoPage() {
   const reminderFn = useServerFn(recordParameterizationReminder);
   const implantationFn = useServerFn(saveParameterizationImplantation);
   const scheduleFn = useServerFn(saveParameterizationSchedule);
+  const contatoFn = useServerFn(setContadorContato);
   const [implRow, setImplRow] = useState<Row | null>(null);
   const [schedRow, setSchedRow] = useState<Row | null>(null);
   const [cobrancaQueue, setCobrancaQueue] = useState<Row[] | null>(null);
@@ -295,6 +304,8 @@ function ParametrizacaoPage() {
   const [newName, setNewName] = useState("");
   const [newTypes, setNewTypes] = useState<FormType[]>([]);
   const [newIncludeBoleto, setNewIncludeBoleto] = useState(false);
+  const [newContadorNome, setNewContadorNome] = useState("");
+  const [newContadorTel, setNewContadorTel] = useState("");
   const [viewRow, setViewRow] = useState<Row | null>(null);
   const [editRow, setEditRow] = useState<Row | null>(null);
   const [search, setSearch] = useState("");
@@ -430,17 +441,18 @@ function ParametrizacaoPage() {
   );
 
   /** Abre o WhatsApp do contador com a mensagem pronta, registra o lembrete e agenda o retorno em 2 dias. */
-  async function cobrar(r: Row) {
+  async function cobrar(r: Row, telefoneDigitado?: string) {
     // A janela abre já no clique (senão o navegador bloqueia) e recebe o endereço depois.
     const win = window.open("", "_blank");
     try {
+      if (telefoneDigitado) await contatoFn({ data: { id: r.id, contador_telefone: telefoneDigitado } });
       let token = r.public_token;
       if (linkExpirado(r)) {
         const novo = (await regenFn({ data: { id: r.id, reopen: false } })) as { public_token: string };
         token = novo.public_token;
       }
       const texto = encodeURIComponent(cobrancaText(r, buildPublicUrl(token)));
-      const { telefone } = contadorContato(r);
+      const telefone = telefoneDigitado ? `55${telefoneDigitado.replace(/\D/g, "")}` : contadorContato(r).telefone;
       const url = telefone ? `https://wa.me/${telefone}?text=${texto}` : `https://wa.me/?text=${texto}`;
       if (win) {
         win.opener = null;
@@ -521,19 +533,43 @@ function ParametrizacaoPage() {
     return { aguardando, preenchendo, concluido };
   }, [filteredRows, today, stalledDays]);
 
-  async function handleCreate() {
+  async function handleCreate(enviarWhatsApp = false) {
     if (!newName.trim() || newTypes.length === 0) return;
+    if (newContadorTel && !telefoneValido(newContadorTel)) {
+      toast.error("WhatsApp do contador incompleto", { description: "Informe DDD + número, ou deixe o campo vazio." });
+      return;
+    }
+    // A janela do WhatsApp abre já no clique (senão o navegador bloqueia) e recebe o endereço depois.
+    const win = enviarWhatsApp ? window.open("", "_blank") : null;
     try {
-      const row = await createFn({ data: { client_name: newName.trim(), form_types: newTypes, include_boleto: newIncludeBoleto } });
+      const row = await createFn({
+        data: {
+          client_name: newName.trim(),
+          form_types: newTypes,
+          include_boleto: newIncludeBoleto,
+          contador_nome: newContadorNome.trim() || undefined,
+          contador_telefone: newContadorTel || undefined,
+        },
+      });
       const url = buildPublicUrl(row.public_token);
       await navigator.clipboard.writeText(url).catch(() => {});
-      toast.success("Link gerado e copiado!", { description: url });
+      if (win) {
+        const nome = newContadorNome.trim().split(/\s+/)[0];
+        const texto = `Olá${nome ? `, ${nome}` : ""}! Segue o link para a parametrização fiscal do cliente ${newName.trim()}. Pode ser preenchida pelo celular, e o que você preencher fica salvo: ${url}`;
+        win.opener = null;
+        win.location.href = `https://wa.me/55${newContadorTel.replace(/\D/g, "")}?text=${encodeURIComponent(texto)}`;
+        recordReminder(row.id);
+      }
+      toast.success(win ? "Link gerado e enviado para o WhatsApp do contador" : "Link gerado e copiado!", { description: url });
       setOpenCreate(false);
       setNewName("");
       setNewTypes([]);
       setNewIncludeBoleto(false);
+      setNewContadorNome("");
+      setNewContadorTel("");
       refetch();
     } catch (e: any) {
+      win?.close();
       toast.error(e?.message ?? "Erro ao criar");
     }
   }
@@ -676,7 +712,8 @@ function ParametrizacaoPage() {
   function shareWhatsApp(row: Row) {
     const url = buildPublicUrl(row.public_token);
     const text = `Olá! Segue o link para a parametrização fiscal do cliente ${row.client_name}: ${url}`;
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+    const { telefone } = contadorContato(row);
+    window.open(`https://wa.me/${telefone ?? ""}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
   }
 
   if (!authChecked) {
@@ -1089,15 +1126,53 @@ function ParametrizacaoPage() {
                 autoFocus
               />
             </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="contador_tel">WhatsApp do contador</Label>
+                <Input
+                  id="contador_tel"
+                  inputMode="tel"
+                  value={newContadorTel}
+                  onChange={(e) => setNewContadorTel(formatTelefone(e.target.value))}
+                  placeholder="(11) 90000-0000"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="contador_nome">Nome do contador (opcional)</Label>
+                <Input
+                  id="contador_nome"
+                  value={newContadorNome}
+                  onChange={(e) => setNewContadorNome(e.target.value)}
+                  placeholder="Ex.: Joana"
+                />
+              </div>
+              <p className="sm:col-span-2 -mt-1 text-[11px] text-muted-foreground">
+                Com o WhatsApp, o link e as cobranças vão direto para a conversa do contador.
+              </p>
+            </div>
           </div>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpenCreate(false)}>
               Cancelar
             </Button>
-            <Button onClick={handleCreate} disabled={!newName.trim() || newTypes.length === 0}>
+            <Button
+              variant={telefoneValido(newContadorTel) ? "outline" : "default"}
+              onClick={() => handleCreate(false)}
+              disabled={!newName.trim() || newTypes.length === 0}
+            >
               Gerar link
             </Button>
+            {telefoneValido(newContadorTel) && (
+              <Button
+                className="gap-1.5"
+                onClick={() => handleCreate(true)}
+                disabled={!newName.trim() || newTypes.length === 0}
+              >
+                <MessageCircle className="h-4 w-4" /> Gerar e enviar pelo WhatsApp
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

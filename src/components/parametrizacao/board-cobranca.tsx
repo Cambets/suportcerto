@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, MessageCircle, SkipForward } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -43,6 +44,23 @@ export function contadorContato(row: CobrancaRow): { nome?: string; telefone?: s
   };
 }
 
+/** Máscara de telefone enquanto digita: "(11) 90000-0000". */
+export function formatTelefone(v: string) {
+  let d = v.replace(/\D/g, "");
+  if (d.length > 11 && d.startsWith("55")) d = d.slice(2);
+  d = d.slice(0, 11);
+  if (d.length <= 2) return d.length ? `(${d}` : "";
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+
+/** Telefone com DDD válido (10 ou 11 dígitos)? */
+export function telefoneValido(v: string) {
+  const d = v.replace(/\D/g, "");
+  return d.length === 10 || d.length === 11;
+}
+
 export function linkExpirado(row: CobrancaRow) {
   return !!row.token_expires_at && new Date(row.token_expires_at).getTime() <= Date.now();
 }
@@ -70,13 +88,15 @@ export function CobrancaDialog<T extends CobrancaRow>({
   stalledDays: (r: T) => number | null;
   previewUrl: (r: T) => string;
   /** Abre o WhatsApp, registra o lembrete e marca o próximo contato. Rejeita se falhar. */
-  onSend: (r: T) => Promise<void>;
+  /** `telefone`: digitado agora na fila (contador sem número); a página salva no processo. */
+  onSend: (r: T, telefone?: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [i, setI] = useState(0);
   const [sent, setSent] = useState(0);
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [tel, setTel] = useState("");
 
   useEffect(() => {
     if (open) {
@@ -91,11 +111,18 @@ export function CobrancaDialog<T extends CobrancaRow>({
 
   async function enviar() {
     if (!atual) return;
+    if (tel && !telefoneValido(tel)) {
+      setErro(
+        "WhatsApp incompleto: informe DDD + número, ou apague o campo para escolher o contato no WhatsApp.",
+      );
+      return;
+    }
     setBusy(true);
     setErro(null);
     try {
-      await onSend(atual);
+      await onSend(atual, tel || undefined);
       setSent((n) => n + 1);
+      setTel("");
       setI((n) => n + 1);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Não foi possível abrir a cobrança.");
@@ -152,6 +179,21 @@ export function CobrancaDialog<T extends CobrancaRow>({
                   O link deste processo expirou: um link novo será gerado ao enviar.
                 </p>
               )}
+              {!contato.telefone && (
+                <div className="space-y-1">
+                  <Input
+                    aria-label="WhatsApp do contador"
+                    inputMode="tel"
+                    placeholder="WhatsApp do contador: (11) 90000-0000"
+                    value={tel}
+                    onChange={(e) => setTel(formatTelefone(e.target.value))}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Fica salvo no processo: as próximas cobranças já abrem na conversa dele. Deixe
+                    vazio para escolher o contato no WhatsApp.
+                  </p>
+                </div>
+              )}
               {erro && <p className="text-xs text-(--sc-red)">{erro}</p>}
             </div>
           )
@@ -169,7 +211,11 @@ export function CobrancaDialog<T extends CobrancaRow>({
                 variant="outline"
                 className="gap-1.5"
                 disabled={busy}
-                onClick={() => setI((n) => n + 1)}
+                onClick={() => {
+                  setTel("");
+                  setErro(null);
+                  setI((n) => n + 1);
+                }}
               >
                 <SkipForward className="h-4 w-4" /> Pular
               </Button>

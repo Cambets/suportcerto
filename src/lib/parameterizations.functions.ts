@@ -97,6 +97,17 @@ function tokenExpiryFromNow() {
   return new Date(Date.now() + TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
 }
 
+/** Telefone do contador (DDD + número, com ou sem 55), guardado no formato "(11) 90000-0000". */
+const contadorTelefone = z
+  .string()
+  .transform((v) => {
+    let d = v.replace(/\D/g, "");
+    if ((d.length === 12 || d.length === 13) && d.startsWith("55")) d = d.slice(2);
+    return d;
+  })
+  .refine((d) => d.length === 10 || d.length === 11, "Informe o WhatsApp com DDD (10 ou 11 dígitos).")
+  .transform((d) => (d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`));
+
 export const createParameterization = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
@@ -104,12 +115,20 @@ export const createParameterization = createServerFn({ method: "POST" })
       client_name: z.string().min(1).max(200),
       form_types: z.array(z.enum(ALL_TYPES)).min(1),
       include_boleto: z.boolean().optional(),
+      contador_nome: z.string().trim().max(120).optional(),
+      contador_telefone: contadorTelefone.optional(),
     }).parse(d),
   )
   .handler(async ({ context, data }) => {
     const userId = context.userId;
     await assertAdmin(userId);
     const primary = primaryFromTypes(data.form_types);
+    // Contato do contador informado pela equipe: vai para o cadastro (o contador vê já preenchido)
+    // e a cobrança pelo WhatsApp abre direto na conversa dele.
+    const contato = {
+      ...(data.contador_nome ? { contador_nome: data.contador_nome } : {}),
+      ...(data.contador_telefone ? { contador_telefone: data.contador_telefone } : {}),
+    };
     const token = genToken();
     const modules_selected: string[] = [...data.form_types];
     if (data.include_boleto && !modules_selected.includes("boleto")) {
@@ -121,7 +140,7 @@ export const createParameterization = createServerFn({ method: "POST" })
       client_name: data.client_name,
       form_type: primary,
       form_types: data.form_types,
-      form_data: { modules_selected },
+      form_data: { modules_selected, ...(Object.keys(contato).length ? { empresa_global: contato } : {}) },
       status: "pendente",
       step_current: 0,
       public_token: token,
@@ -784,4 +803,58 @@ export const saveParameterizationSchedule = createServerFn({ method: "POST" })
       saveLocalStore(store);
     }
     return values;
+  });
+
+/**
+ * Grava nome/WhatsApp do contador em form_data.empresa_global sem tocar no resto do formulário.
+ * Lê e regrava o form_data no servidor (merge), para não sobrescrever o que o contador já preencheu.
+ */
+export const setContadorContato = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        id: z.string().uuid(),
+        contador_telefone: contadorTelefone,
+        contador_nome: z.string().trim().max(120).optional(),
+      })
+      .parse(d),
+  )
+  .handler(async ({ context, data }) => {
+    await assertAdmin(context.userId);
+    const merge = (fd: Record<string, unknown> | null | undefined) => {
+      const base = fd && typeof fd === "object" ? fd : {};
+      const emp = (base.empresa_global && typeof base.empresa_global === "object" ? base.empresa_global : {}) as Record<string, unknown>;
+      return {
+        ...base,
+        empresa_global: {
+          ...emp,
+          contador_telefone: data.contador_telefone,
+          ...(data.contador_nome && !emp.contador_nome ? { contador_nome: data.contador_nome } : {}),
+        },
+      };
+    };
+    if (isSupabaseAdminConfigured()) {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const sb = supabaseAdmin as unknown as UntypedClient;
+      const { data: row, error } = await sb.from("system_parameterizations").select("form_data").eq("id", data.id).maybeSingle();
+      if (error || !row) {
+        setResponseStatus(error ? 503 : 404);
+        throw new Error(error ? "Não foi possível ler o processo agora." : "Processo não encontrado.");
+      }
+      const { error: upErr } = await sb.from("system_parameterizations").update({ form_data: merge(row.form_data) }).eq("id", data.id);
+      if (upErr) {
+        console.error("[contato-contador] falha ao salvar:", upErr.code, upErr.message);
+        setResponseStatus(503);
+        throw new Error("Não foi possível salvar o WhatsApp do contador agora.");
+      }
+      return { contador_telefone: data.contador_telefone };
+    }
+    const store = getLocalStore();
+    const row = store.find((r) => r.id === data.id);
+    if (row) {
+      row.form_data = merge(row.form_data);
+      saveLocalStore(store);
+    }
+    return { contador_telefone: data.contador_telefone };
   });

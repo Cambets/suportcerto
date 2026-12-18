@@ -1645,8 +1645,6 @@ const MODULE_ICONS: Record<string, LucideIcon> = {
 };
 
 function FormDataViewer({ data, formTypes, clientName }: { data: FormData; formTypes: FormType[]; clientName?: string }) {
-  console.log("[FormDataViewer] form_data:", data);
-
   // New nested structure with legacy fallback
   const empresa = data?.empresa_global ?? data ?? {};
   const modulos = data?.modulos ?? {};

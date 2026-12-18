@@ -423,13 +423,21 @@ export const updateParameterizationByToken = createServerFn({ method: "POST" })
     }
 
     if (isSupabaseAdminConfigured()) {
-      try {
-        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-        await supabaseAdmin
-          .from("system_parameterizations")
-          .update(patch as any)
-          .eq("id", valid.id);
-      } catch {}
+      // Antes o erro do banco era ignorado e a função sempre devolvia ok: o contador via
+      // "concluído" mesmo quando nada tinha sido gravado. Agora a falha chega à tela.
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { error } = await supabaseAdmin
+        .from("system_parameterizations")
+        .update(patch as any)
+        .eq("id", valid.id);
+      if (error) {
+        console.error("[contador] falha ao gravar formulário:", error.code, error.message);
+        setResponseStatus(503);
+        throw new Error(
+          "Não conseguimos salvar agora. Seus dados continuam nesta tela: aguarde um instante e tente de novo.",
+        );
+      }
+      return { ok: true };
     }
 
     const localStore = getLocalStore();

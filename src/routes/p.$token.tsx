@@ -436,6 +436,7 @@ function PublicForm() {
   const [clientName, setClientName] = useState("");
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [done, setDone] = useState(false);
   const [submittedAt, setSubmittedAt] = useState<Date | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -613,10 +614,14 @@ function PublicForm() {
             data: { token, form_data: form_data as any, status: next.status ?? "em_andamento" },
           });
           setSavedAt(new Date());
+          setSaveFailed(false);
         } catch (e: any) {
           const msg = String(e?.message ?? "");
           if (/expirado|finalizado/i.test(msg)) {
             setError(msg);
+          } else {
+            // Antes ficava em silêncio, com o "Salvo HH:MM" antigo na tela.
+            setSaveFailed(true);
           }
         } finally {
           setSaving(false);
@@ -1496,6 +1501,10 @@ function PublicForm() {
             <div className="text-xs text-muted-foreground flex items-center gap-1.5">
               {saving ? (
                 <><Loader2 className="h-3 w-3 animate-spin" /> Salvando...</>
+              ) : saveFailed ? (
+                <span className="flex items-center gap-1.5 text-red-600" role="status">
+                  <AlertTriangle className="h-3 w-3" /> Não salvo — tentaremos de novo na próxima alteração
+                </span>
               ) : savedAt ? (
                 <><Check className="h-3 w-3 text-emerald-600" /> Salvo {savedAt.toLocaleTimeString("pt-BR")}</>
               ) : null}

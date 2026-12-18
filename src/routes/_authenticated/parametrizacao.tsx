@@ -82,6 +82,7 @@ import {
   IMPLANTATION_ITEMS,
 } from "@/lib/parameterizations.functions";
 import { Textarea } from "@/components/ui/textarea";
+import { markConclusionSeen, subscribeNotices, takeOpenRequest, useIsUnread } from "@/lib/conclusion-notices";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pencil, RefreshCw, Copy as CopyIcon, FileDown, Search, ChevronDown, ChevronRight, ArrowRight, ListChecks, Link2Off } from "lucide-react";
@@ -349,26 +350,18 @@ function ParametrizacaoPage() {
     refetchInterval: 2000,
   });
 
-  // Aviso quando um contador conclui (o quadro já recarrega a cada 2 s).
-  const lastStatus = useRef<Map<string, string> | null>(null);
+  // Pedido do sino / notificação do Windows para abrir um processo específico.
   useEffect(() => {
-    if (isLoading) return;
-    const prev = lastStatus.current;
-    const next = new Map(rows.map((r) => [r.id, r.status]));
-    if (prev) {
-      for (const r of rows) {
-        const before = prev.get(r.id);
-        if (r.status === "concluido" && before && before !== "concluido") {
-          toast.success(`${r.client_name} concluiu a parametrização`, {
-            description: "O formulário foi assinado e enviado pelo contador.",
-            action: { label: "Ver", onClick: () => setViewRow(r) },
-            duration: 12_000,
-          });
-        }
-      }
-    }
-    lastStatus.current = next;
-  }, [rows, isLoading]);
+    const tryOpen = () => {
+      if (!rows.length) return;
+      const id = takeOpenRequest();
+      if (!id) return;
+      const r = rows.find((x) => x.id === id);
+      if (r) setViewRow(r);
+    };
+    tryOpen();
+    return subscribeNotices(tryOpen);
+  }, [rows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1438,6 +1431,11 @@ function DoneRow({
   onImplant: () => void;
 } & Omit<AdminActions, "onRegenerate">) {
   const feitos = IMPLANTATION_ITEMS.filter((k) => row.implantation_checklist?.[k]).length;
+  const isNew = useIsUnread()(row);
+  const open = () => {
+    markConclusionSeen(row.id);
+    onView();
+  };
   const rawTypes = Array.isArray(row.form_types) && row.form_types.length > 0 ? row.form_types : [row.form_type];
   const types = (Array.isArray(rawTypes) ? rawTypes : [rawTypes]).filter(Boolean) as FormType[];
   return (
@@ -1448,10 +1446,15 @@ function DoneRow({
       <div className="min-w-0 flex-1">
         <button
           type="button"
-          onClick={onView}
+          onClick={open}
           className="w-full text-left font-medium leading-snug line-clamp-2 break-words hover:underline"
           title={row.client_name}
         >
+          {isNew && (
+            <span className="mr-1.5 inline-block rounded bg-primary px-1 py-px align-[1px] text-[9px] font-bold uppercase tracking-wide text-primary-foreground">
+              Novo
+            </span>
+          )}
           {row.client_name}
         </button>
         <div className="mt-0.5 flex items-center gap-1.5">

@@ -9,6 +9,7 @@ import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { isDevAdminVisitor } from "@/integrations/supabase/dev-admin";
 import { useServerFn } from "@tanstack/react-start";
 import { checkIsAdmin } from "@/lib/admin.functions";
+import { ConclusionNotifier } from "@/components/parametrizacao/conclusion-notifier";
 
 export function Sidebar() {
   const { threads, activeId, handleNew, handleDelete } = useThreads();
@@ -75,8 +76,9 @@ export function Sidebar() {
   return (
     <aside className="hidden md:flex w-72 flex-col border-r bg-card shadow-sm z-20">
       <div className="flex flex-col h-full">
-        <div className="flex items-center gap-3 px-6 py-8">
+        <div className="flex items-center justify-between gap-3 px-6 py-8">
           <SyngularWordmark className="h-7" />
+          <ConclusionNotifier enabled={isAdmin || isSuporte} />
         </div>
         
         <div className="px-4 mb-4">

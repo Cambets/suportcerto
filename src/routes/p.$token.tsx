@@ -437,6 +437,9 @@ function PublicForm() {
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
+  // Trava do envio final: dois cliques rápidos geravam dois envios (o 2º voltava como erro).
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const [submittedAt, setSubmittedAt] = useState<Date | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -777,6 +780,7 @@ function PublicForm() {
   }
 
   async function finish() {
+    if (submittingRef.current) return;
     const safeMods = Array.isArray(modulesSelected) ? modulesSelected : [];
 
     // ===== Validações de Campos Obrigatórios por Módulo =====
@@ -1009,10 +1013,15 @@ function PublicForm() {
       toast.error("Preencha o Termo de Responsabilidade: aceite, nome completo (nome e sobrenome) e CPF válido.");
       return;
     }
-    // Captura IP público para auditoria (silencioso em caso de falha).
+    submittingRef.current = true;
+    setSubmitting(true);
+    // Captura IP público para auditoria (silencioso em caso de falha). Com limite de 3 s:
+    // sem ele, se o serviço travasse, o envio ficava parado sem nenhum aviso.
     let ip: string | undefined;
     try {
-      const r = await fetch("https://api.ipify.org?format=json");
+      const r = await fetch("https://api.ipify.org?format=json", {
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(3000) : undefined,
+      });
       if (r.ok) ip = (await r.json())?.ip;
     } catch { /* noop */ }
     const signature_metadata = {
@@ -1053,7 +1062,14 @@ function PublicForm() {
         },
       });
     } catch (e: any) {
-      toast.error(e?.message ?? "Não foi possível finalizar. Tente novamente.");
+      submittingRef.current = false;
+      setSubmitting(false);
+      const msg = String(e?.message ?? "");
+      toast.error(
+        /fetch|network/i.test(msg) || !msg
+          ? "Sem conexão com o servidor. Verifique a internet e tente enviar de novo."
+          : msg,
+      );
       return;
     }
     setDone(true);
@@ -1798,11 +1814,12 @@ function PublicForm() {
             isValidCpf(acceptCpf) && 
             empresa.contador_telefone && 
             empresa.contador_telefone.replace(/\D/g, "").length >= 10 && 
-            !saving
+            !saving &&
+            !submitting
           )
         }
         onFinish={finish}
-        saving={saving}
+        saving={saving || submitting}
       />
     </div>
   );

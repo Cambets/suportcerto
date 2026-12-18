@@ -60,10 +60,10 @@ export const listParameterizations = createServerFn({ method: "GET" })
         const { data, error } = await supabaseAdmin
           .from("system_parameterizations")
           .select(
-            "id, client_name, form_type, form_types, status, step_current, public_token, created_at, updated_at, completed_at, form_data",
+            "id, client_name, form_type, form_types, status, step_current, public_token, created_at, updated_at, completed_at, token_expires_at, form_data",
           )
           .order("updated_at", { ascending: false });
-        if (!error && data) return data;
+        if (!error && data) return await attachFollowups(supabaseAdmin as unknown as UntypedClient, data);
       } catch {
         // fallback local
       }
@@ -538,4 +538,136 @@ export const getCertificateDownloadUrl = createServerFn({ method: "POST" })
       } catch {}
     }
     return { url: "#" };
+  });
+
+// ---------------------------------------------------------------------------------------------
+// Acompanhamento do quadro: lembretes compartilhados e checklist de implantação.
+// Ficam em tabelas próprias (migração 20261217230000) para não mexer no updated_at do processo.
+// Se as tabelas ainda não existirem, o quadro continua funcionando sem esses dados.
+
+type Followup = {
+  last_reminder_at: string | null;
+  reminder_count: number;
+  implantation_checklist: Record<string, boolean>;
+  implanted_at: string | null;
+};
+
+// As tabelas novas ainda não estão nos tipos gerados do Supabase (types.ts): cliente sem tipagem só aqui.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type UntypedClient = { from: (table: string) => any };
+type BoardRow = { id: string } & Record<string, unknown>;
+
+async function attachFollowups(sb: UntypedClient, rows: BoardRow[]): Promise<BoardRow[]> {
+  const extra = new Map<string, Followup>();
+  const get = (id: string) => {
+    let f = extra.get(id);
+    if (!f) {
+      f = { last_reminder_at: null, reminder_count: 0, implantation_checklist: {}, implanted_at: null };
+      extra.set(id, f);
+    }
+    return f;
+  };
+  try {
+    const since = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000).toISOString();
+    const { data, error } = await sb
+      .from("parameterization_reminders")
+      .select("parameterization_id, sent_at")
+      .gte("sent_at", since)
+      .order("sent_at", { ascending: false })
+      .limit(5000);
+    if (!error && data) {
+      for (const r of data) {
+        const f = get(r.parameterization_id);
+        if (!f.last_reminder_at) f.last_reminder_at = r.sent_at;
+        f.reminder_count++;
+      }
+    }
+  } catch {
+    // tabela ainda não criada: o quadro segue sem esses dados
+  }
+  try {
+    const { data, error } = await sb
+      .from("parameterization_implantations")
+      .select("parameterization_id, checklist, implanted_at");
+    if (!error && data) {
+      for (const r of data) {
+        const f = get(r.parameterization_id);
+        f.implantation_checklist = r.checklist ?? {};
+        f.implanted_at = r.implanted_at ?? null;
+      }
+    }
+  } catch {
+    // tabela ainda não criada: o quadro segue sem esses dados
+  }
+  return rows.map((row) => ({ ...row, ...(extra.get(row.id) ?? {}) }));
+}
+
+export const recordParameterizationReminder = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
+  .handler(async ({ context, data }) => {
+    await assertAdmin(context.userId);
+    const sentAt = new Date().toISOString();
+    if (isSupabaseAdminConfigured()) {
+      try {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const { error } = await (supabaseAdmin as unknown as UntypedClient)
+          .from("parameterization_reminders")
+          .insert({ parameterization_id: data.id, sent_by: toValidUuidOrNull(context.userId), sent_at: sentAt });
+        // shared: false = tabela ainda não criada; o navegador guarda o lembrete localmente.
+        return { shared: !error, sent_at: sentAt };
+      } catch {
+        return { shared: false, sent_at: sentAt };
+      }
+    }
+    const store = getLocalStore();
+    const row = store.find((r) => r.id === data.id);
+    if (row) {
+      row.last_reminder_at = sentAt;
+      row.reminder_count = (row.reminder_count ?? 0) + 1;
+      saveLocalStore(store);
+    }
+    return { shared: true, sent_at: sentAt };
+  });
+
+export const IMPLANTATION_ITEMS = ["certificado", "numeracao", "regras", "cliente"] as const;
+
+export const saveParameterizationImplantation = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        id: z.string().uuid(),
+        checklist: z.object(Object.fromEntries(IMPLANTATION_ITEMS.map((k) => [k, z.boolean()])) as Record<(typeof IMPLANTATION_ITEMS)[number], z.ZodBoolean>),
+      })
+      .parse(d),
+  )
+  .handler(async ({ context, data }) => {
+    await assertAdmin(context.userId);
+    const done = IMPLANTATION_ITEMS.every((k) => data.checklist[k]);
+    const now = new Date().toISOString();
+    const implantedAt = done ? now : null;
+    if (isSupabaseAdminConfigured()) {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { error } = await (supabaseAdmin as unknown as UntypedClient).from("parameterization_implantations").upsert({
+        parameterization_id: data.id,
+        checklist: data.checklist,
+        implanted_at: implantedAt,
+        updated_by: toValidUuidOrNull(context.userId),
+        updated_at: now,
+      });
+      if (error) {
+        setResponseStatus(503);
+        throw new Error("Checklist de implantação indisponível: aplique a migração do quadro no Supabase.");
+      }
+      return { implanted_at: implantedAt };
+    }
+    const store = getLocalStore();
+    const row = store.find((r) => r.id === data.id);
+    if (row) {
+      row.implantation_checklist = data.checklist;
+      row.implanted_at = implantedAt;
+      saveLocalStore(store);
+    }
+    return { implanted_at: implantedAt };
   });

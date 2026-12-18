@@ -77,11 +77,14 @@ import {
   regenerateParameterizationToken,
   updateParameterization,
   getCertificateDownloadUrl,
+  recordParameterizationReminder,
+  saveParameterizationImplantation,
+  IMPLANTATION_ITEMS,
 } from "@/lib/parameterizations.functions";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Pencil, RefreshCw, Copy as CopyIcon, FileDown, Search } from "lucide-react";
+import { Pencil, RefreshCw, Copy as CopyIcon, FileDown, Search, ChevronDown, ChevronRight, ArrowRight, ListChecks, Link2Off } from "lucide-react";
 import {
   BoardDashboard,
   ThemeToggle,
@@ -107,8 +110,30 @@ type Row = {
   created_at: string;
   updated_at: string;
   completed_at?: string | null;
+  token_expires_at?: string | null;
+  /** Último lembrete enviado por qualquer pessoa da equipe (tabela parameterization_reminders). */
+  last_reminder_at?: string | null;
+  reminder_count?: number;
+  implantation_checklist?: Partial<Record<ImplantationItem, boolean>>;
+  implanted_at?: string | null;
   form_data: Record<string, unknown>;
 };
+
+type ImplantationItem = (typeof IMPLANTATION_ITEMS)[number];
+const IMPLANTATION_LABELS: Record<ImplantationItem, string> = {
+  certificado: "Certificado digital conferido",
+  numeracao: "Numeração conferida (última nota e série de cada documento)",
+  regras: "Regras fiscais configuradas no sistema do cliente",
+  cliente: "Cliente avisado de que pode emitir",
+};
+
+/** Lembrete mais recente: o compartilhado (servidor) ou o deste navegador, o que for mais novo. */
+function latestReminder(row: Row, local?: string) {
+  const a = row.last_reminder_at ?? undefined;
+  if (!a) return local;
+  if (!local) return a;
+  return timeOf(a) >= timeOf(local) ? a : local;
+}
 
 const TYPE_LABELS: Record<FormType, string> = {
   nfe: "NF-e",
@@ -188,6 +213,34 @@ function timeOf(v?: string | null) {
   return Number.isNaN(n) ? 0 : n;
 }
 
+/** Quando o processo foi concluído (completed_at, ou a última atualização em registros antigos). */
+function doneAt(row: Row) {
+  return timeOf(row.completed_at ?? row.updated_at);
+}
+
+type DoneGroupKey = "hoje" | "semana" | "anteriores";
+type DoneGroup = { key: DoneGroupKey; label: string; rows: Row[] };
+
+/**
+ * Separa os concluídos (já ordenados do mais recente para o mais antigo) em grupos por período,
+ * na ordem em que aparecem na coluna. Grupo vazio não deve ser devolvido.
+ */
+function groupDone(rows: Row[], now: number): DoneGroup[] {
+  // "Hoje" = desde a meia-noite local; "Últimos 7 dias" = janela móvel (não esvazia toda segunda-feira).
+  const inicioHoje = new Date(now).setHours(0, 0, 0, 0);
+  const seteDias = now - 7 * DAY_MS;
+  const grupos: DoneGroup[] = [
+    { key: "hoje", label: "Hoje", rows: [] },
+    { key: "semana", label: "Últimos 7 dias", rows: [] },
+    { key: "anteriores", label: "Anteriores", rows: [] },
+  ];
+  for (const r of rows) {
+    const t = doneAt(r);
+    grupos[t >= inicioHoje ? 0 : t >= seteDias ? 1 : 2].rows.push(r);
+  }
+  return grupos.filter((g) => g.rows.length > 0);
+}
+
 // Lembretes de WhatsApp: registrados neste navegador (localStorage), por id do processo.
 const REMINDERS_KEY = "sc-param-whatsapp-reminders";
 
@@ -209,6 +262,9 @@ function ParametrizacaoPage() {
   const updateFn = useServerFn(updateParameterization);
   const regenFn = useServerFn(regenerateParameterizationToken);
   const dupFn = useServerFn(duplicateParameterization);
+  const reminderFn = useServerFn(recordParameterizationReminder);
+  const implantationFn = useServerFn(saveParameterizationImplantation);
+  const [implRow, setImplRow] = useState<Row | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [openCreate, setOpenCreate] = useState(false);
   const [newName, setNewName] = useState("");
@@ -244,6 +300,10 @@ function ParametrizacaoPage() {
     }
     setReminders(next);
     setNow(Date.now());
+    // Compartilha com a equipe; se a tabela ainda não existir, fica só neste navegador.
+    reminderFn({ data: { id } })
+      .then(() => refetch())
+      .catch(() => {});
   }
 
   function toggleSelected(id: string) {
@@ -288,6 +348,27 @@ function ParametrizacaoPage() {
     enabled: authChecked,
     refetchInterval: 2000,
   });
+
+  // Aviso quando um contador conclui (o quadro já recarrega a cada 2 s).
+  const lastStatus = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (isLoading) return;
+    const prev = lastStatus.current;
+    const next = new Map(rows.map((r) => [r.id, r.status]));
+    if (prev) {
+      for (const r of rows) {
+        const before = prev.get(r.id);
+        if (r.status === "concluido" && before && before !== "concluido") {
+          toast.success(`${r.client_name} concluiu a parametrização`, {
+            description: "O formulário foi assinado e enviado pelo contador.",
+            action: { label: "Ver", onClick: () => setViewRow(r) },
+            duration: 12_000,
+          });
+        }
+      }
+    }
+    lastStatus.current = next;
+  }, [rows, isLoading]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -349,6 +430,8 @@ function ParametrizacaoPage() {
     // Mais antigos primeiro (maior contador no topo).
     pendente.sort((a, b) => timeOf(a.created_at) - timeOf(b.created_at));
     em_andamento.sort((a, b) => timeOf(a.updated_at) - timeOf(b.updated_at));
+    // Concluídos: mais recentes primeiro (é um arquivo, o que importa é o que acabou de chegar).
+    concluido.sort((a, b) => doneAt(b) - doneAt(a));
     return { pendente, em_andamento, concluido };
   }, [filteredRows]);
 
@@ -455,7 +538,7 @@ function ParametrizacaoPage() {
         buildPublicUrl(r.public_token),
         ...(() => {
           const c = cardCounter(r, nowMs);
-          const rem = reminders[r.id];
+          const rem = latestReminder(r, reminders[r.id]);
           const remDays = daysBetween(rem, nowMs);
           return [
             c?.label ?? "",
@@ -607,13 +690,14 @@ function ParametrizacaoPage() {
             Carregando quadro...
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pb-24">
+          <div className="grid grid-cols-1 md:grid-cols-[1.25fr_1.25fr_1fr] gap-4 pb-24 items-start">
             <KanbanColumn
               title="Aguardando Contador"
               subtitle="Link gerado, ainda não acessado"
               dotClassName="bg-(--sc-neutral-dot)"
               active={filterStatus === "pendente"}
               count={columns.pendente.length}
+              lateCount={columns.pendente.filter((r) => cardCounter(r, now)?.level === "late").length}
             >
               {columns.pendente.length === 0 && <EmptyHint label="Nenhum processo aguardando." />}
               {columns.pendente.map((r) => (
@@ -621,8 +705,8 @@ function ParametrizacaoPage() {
                   key={r.id}
                   row={r}
                   counter={cardCounter(r, now)}
-                  lastReminderAt={reminders[r.id]}
-                  lastReminderDays={daysBetween(reminders[r.id], now)}
+                  lastReminderAt={latestReminder(r, reminders[r.id])}
+                  lastReminderDays={daysBetween(latestReminder(r, reminders[r.id]), now)}
                   selected={selectedIds.has(r.id)}
                   onToggleSelect={() => toggleSelected(r.id)}
                   onCopy={() => copyLink(r.public_token)}
@@ -644,6 +728,7 @@ function ParametrizacaoPage() {
               dotClassName="bg-(--sc-yellow)"
               active={filterStatus === "em_andamento"}
               count={columns.em_andamento.length}
+              lateCount={columns.em_andamento.filter((r) => cardCounter(r, now)?.level === "late").length}
             >
               {columns.em_andamento.length === 0 && <EmptyHint label="Nenhum em andamento." />}
               {columns.em_andamento.map((r) => (
@@ -672,19 +757,21 @@ function ParametrizacaoPage() {
               count={columns.concluido.length}
             >
               {columns.concluido.length === 0 && <EmptyHint label="Nada concluído ainda." />}
-              {columns.concluido.map((r) => (
-                <DoneCard
-                  key={r.id}
-                  row={r}
-                  counter={cardCounter(r, now)}
-                  selected={selectedIds.has(r.id)}
-                  onToggleSelect={() => toggleSelected(r.id)}
-                  onView={() => setViewRow(r)}
-                  onEdit={() => setEditRow(r)}
-                  onDuplicate={() => handleDuplicate(r)}
-                  onDelete={() => handleDelete(r.id)}
+              {columns.concluido.length > 0 && (
+                <DoneList
+                  groups={groupDone(columns.concluido, now)}
+                  expandAll={filterStatus === "concluido"}
+                  onShowAll={() => setFilterStatus("concluido")}
+                  counterOf={counterOf}
+                  isSelected={(id) => selectedIds.has(id)}
+                  onToggleSelect={toggleSelected}
+                  onView={setViewRow}
+                  onEdit={setEditRow}
+                  onDuplicate={handleDuplicate}
+                  onDelete={(r) => handleDelete(r.id)}
+                  onImplant={setImplRow}
                 />
-              ))}
+              )}
             </KanbanColumn>
           </div>
         )}
@@ -731,6 +818,22 @@ function ParametrizacaoPage() {
         </AlertDialogContent>
       </AlertDialog>
 
+
+      <ImplantationDialog
+        row={implRow}
+        onClose={() => setImplRow(null)}
+        onSave={async (checklist) => {
+          if (!implRow) return;
+          try {
+            const res = await implantationFn({ data: { id: implRow.id, checklist } });
+            toast.success(res.implanted_at ? "Implantação concluída" : "Checklist salvo");
+            setImplRow(null);
+            refetch();
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "Não foi possível salvar o checklist.");
+          }
+        }}
+      />
 
       <EditParameterizationDialog
         row={editRow}
@@ -876,6 +979,7 @@ function KanbanColumn({
   title,
   subtitle,
   count,
+  lateCount = 0,
   dotClassName,
   active,
   children,
@@ -883,30 +987,74 @@ function KanbanColumn({
   title: string;
   subtitle: string;
   count: number;
+  /** Cards com 3+ dias na coluna: aparece no cabeçalho para não depender de rolar até eles. */
+  lateCount?: number;
   dotClassName: string;
   /** Coluna do filtro de status ativo (acento violeta). */
   active?: boolean;
   children: React.ReactNode;
 }) {
+  // Cada coluna rola sozinha (altura da tela): nenhuma coluna longa empurra as outras para fora de vista.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [below, setBelow] = useState(0);
+  const recount = useCallback(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const limit = body.scrollTop + body.clientHeight;
+    let n = 0;
+    for (const el of body.querySelectorAll<HTMLElement>("[data-board-item]")) {
+      if (el.offsetTop >= limit) n++;
+    }
+    setBelow(n);
+  }, []);
+  useEffect(() => {
+    recount();
+    const body = bodyRef.current;
+    if (!body || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(recount);
+    ro.observe(body);
+    return () => ro.disconnect();
+  }, [recount, children]);
+
   return (
     <div
-      className={`sc-glass rounded-xl border bg-card/60 flex flex-col min-h-[400px] transition-[border-color,box-shadow] duration-300 ${
+      className={`sc-glass rounded-xl border bg-card/60 flex flex-col min-h-[400px] md:h-[calc(100dvh-7rem)] transition-[border-color,box-shadow] duration-300 ${
         active ? "border-primary/70 ring-1 ring-primary/40" : ""
       }`}
     >
-      <div className="px-4 py-3 border-b flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span className={`h-2.5 w-2.5 rounded-full ${dotClassName}`} />
-          <div>
+      <div className="px-4 py-3 border-b flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${dotClassName}`} />
+          <div className="min-w-0">
             <h2 className="text-sm font-semibold leading-tight">{title}</h2>
-            <p className="text-[11px] text-muted-foreground">{subtitle}</p>
+            <p className="text-[11px] text-muted-foreground truncate">{subtitle}</p>
           </div>
         </div>
-        <Badge variant="secondary" className="text-xs">
-          {count}
-        </Badge>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {lateCount > 0 && (
+            <Badge variant="outline" className="text-xs border-(--sc-red)/45 text-(--sc-red) bg-(--sc-red)/10">
+              {lateCount} atrasado{lateCount === 1 ? "" : "s"}
+            </Badge>
+          )}
+          <Badge variant="secondary" className="text-xs">
+            {count}
+          </Badge>
+        </div>
       </div>
-      <div className="p-3 space-y-2.5 flex-1">{children}</div>
+      <div className="relative flex-1 min-h-0">
+        <div ref={bodyRef} onScroll={recount} className="relative h-full overflow-y-auto p-3 space-y-2.5">
+          {children}
+        </div>
+        {below > 0 && (
+          <button
+            type="button"
+            onClick={() => bodyRef.current?.scrollBy({ top: bodyRef.current.clientHeight * 0.8, behavior: "smooth" })}
+            className="absolute bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 rounded-full border bg-card/95 px-3 py-1 text-[11px] font-medium text-muted-foreground shadow-sm hover:text-foreground"
+          >
+            <ChevronDown className="h-3.5 w-3.5" /> +{below} abaixo
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -945,6 +1093,7 @@ function CardShell({
 }) {
   return (
     <div
+      data-board-item
       className={`sc-enter rounded-lg border bg-card p-3 shadow-sm hover:shadow hover:border-primary/40 transition-[box-shadow,border-color,background-color] duration-200 space-y-2.5 ${
         selected ? "ring-2 ring-primary border-primary/60" : ""
       }${late ? " !border-(--sc-red)" : ""}`}
@@ -1088,7 +1237,10 @@ function PendingCard({
       />
       <TypeBadges row={row} />
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <DayCounter counter={counter} />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <DayCounter counter={counter} />
+          <ExpiryBadge expiresAt={row.token_expires_at} />
+        </div>
         {lastReminderDays != null && (
           <span
             className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
@@ -1169,7 +1321,10 @@ function InProgressCard({
         }
       />
       <TypeBadges row={row} />
-      <DayCounter counter={counter} />
+      <div className="flex flex-wrap items-center gap-1.5">
+          <DayCounter counter={counter} />
+          <ExpiryBadge expiresAt={row.token_expires_at} />
+        </div>
       <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
         <span className="inline-flex items-center gap-1">
           <Clock className="h-3 w-3" /> Atualizado {fmtDateTime(row.updated_at)}
@@ -1182,7 +1337,87 @@ function InProgressCard({
   );
 }
 
-function DoneCard({
+/** Concluídos em linhas compactas, agrupados por período; "Anteriores" começa recolhido. */
+function DoneList({
+  groups,
+  expandAll,
+  onShowAll,
+  counterOf,
+  isSelected,
+  onToggleSelect,
+  onView,
+  onEdit,
+  onDuplicate,
+  onDelete,
+  onImplant,
+}: {
+  groups: DoneGroup[];
+  /** Filtro "Concluído" ativo: mostra todos os grupos abertos. */
+  expandAll: boolean;
+  onShowAll: () => void;
+  counterOf: (r: Row) => CardCounter | null;
+  isSelected: (id: string) => boolean;
+  onToggleSelect: (id: string) => void;
+  onView: (r: Row) => void;
+  onEdit: (r: Row) => void;
+  onDuplicate: (r: Row) => void;
+  onDelete: (r: Row) => void;
+  onImplant: (r: Row) => void;
+}) {
+  const [open, setOpen] = useState<Record<DoneGroupKey, boolean>>({ hoje: true, semana: true, anteriores: false });
+  return (
+    <div className="space-y-3">
+      {groups.map((g) => {
+        const isOpen = expandAll || open[g.key];
+        return (
+          <section key={g.key} data-board-item>
+            <button
+              type="button"
+              onClick={() => setOpen((o) => ({ ...o, [g.key]: !isOpen }))}
+              className="flex w-full items-center justify-between px-1 pb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground"
+              aria-expanded={isOpen}
+            >
+              <span className="inline-flex items-center gap-1">
+                {isOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                {g.label}
+              </span>
+              <span>{g.rows.length}</span>
+            </button>
+            {isOpen && (
+              <ul className="rounded-lg border bg-card divide-y">
+                {g.rows.map((r) => (
+                  <DoneRow
+                    key={r.id}
+                    row={r}
+                    counter={counterOf(r)}
+                    selected={isSelected(r.id)}
+                    onToggleSelect={() => onToggleSelect(r.id)}
+                    onView={() => onView(r)}
+                    onEdit={() => onEdit(r)}
+                    onDuplicate={() => onDuplicate(r)}
+                    onDelete={() => onDelete(r)}
+                    onImplant={() => onImplant(r)}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+      {!expandAll && (
+        <button
+          type="button"
+          onClick={onShowAll}
+          className="flex w-full items-center justify-center gap-1 py-1.5 text-xs font-medium text-primary hover:underline"
+        >
+          Ver todos os concluídos <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function DoneRow({
   row,
   counter,
   selected,
@@ -1191,50 +1426,166 @@ function DoneCard({
   onEdit,
   onDuplicate,
   onDelete,
+  onImplant,
 }: {
   row: Row;
   counter: CardCounter | null;
   selected?: boolean;
-  onToggleSelect?: () => void;
+  onToggleSelect: () => void;
   onView: () => void;
+  onImplant: () => void;
 } & Omit<AdminActions, "onRegenerate">) {
+  const feitos = IMPLANTATION_ITEMS.filter((k) => row.implantation_checklist?.[k]).length;
+  const rawTypes = Array.isArray(row.form_types) && row.form_types.length > 0 ? row.form_types : [row.form_type];
+  const types = (Array.isArray(rawTypes) ? rawTypes : [rawTypes]).filter(Boolean) as FormType[];
   return (
-    <CardShell selected={selected}>
-      <CardHeader
-        row={row}
-        selected={selected}
-        onToggleSelect={onToggleSelect}
+    <li
+      className={`group flex items-center gap-2 px-2 py-1.5 text-xs hover:bg-muted/50 ${selected ? "bg-primary/5" : ""}`}
+    >
+      <Checkbox checked={!!selected} onCheckedChange={onToggleSelect} aria-label="Selecionar cadastro" />
+      <button
+        type="button"
+        onClick={onView}
+        className="min-w-0 flex-1 text-left"
+        title={`Concluído em ${fmtDateTime(row.completed_at ?? row.updated_at)}`}
+      >
+        <span className="block truncate font-medium">{row.client_name}</span>
+        <span className="block truncate text-[10px] text-muted-foreground">
+          {types.map((t) => TYPE_LABELS[t] ?? t).join(" · ")}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={onImplant}
+        className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+          row.implanted_at
+            ? "border-(--sc-green)/45 bg-(--sc-green)/10 text-(--sc-green)"
+            : "border-border text-muted-foreground hover:text-foreground"
+        }`}
+        title={row.implanted_at ? `Implantado em ${fmtDateTime(row.implanted_at)}` : "Abrir checklist de implantação"}
+      >
+        {row.implanted_at ? "Implantado" : `${feitos}/${IMPLANTATION_ITEMS.length}`}
+      </button>
+      {counter && (
+        <span className="shrink-0 text-[11px] text-muted-foreground" title={counter.label}>
+          {counter.days === 0 ? "<1d" : `${counter.days}d`}
+        </span>
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Ações">
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onClick={onView}>
+            <Eye className="h-4 w-4" /> Ver detalhes
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onImplant}>
+            <ListChecks className="h-4 w-4" /> Checklist de implantação
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <AdminMenuItems onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
+          <DropdownMenuSeparator />
+          <DeleteMenuItem onDelete={onDelete} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </li>
+  );
+}
 
-        menu={
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm">
-                <MoreHorizontal className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={onView}>
-                <Eye className="h-4 w-4" /> Ver detalhes
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <AdminMenuItems onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
-              <DropdownMenuSeparator />
-              <DeleteMenuItem onDelete={onDelete} />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        }
-      />
-      <TypeBadges row={row} />
-      <DayCounter counter={counter} />
-      <div className="text-[11px] text-muted-foreground space-y-0.5 pt-1">
-        <div className="inline-flex items-center gap-1">
-          <Check className="h-3 w-3 text-(--sc-green)" /> Concluído em {fmtDateTime(row.updated_at)}
+/** Selo do prazo do link: aparece a partir de 5 dias para expirar e vira vermelho quando expira. */
+function ExpiryBadge({ expiresAt }: { expiresAt?: string | null }) {
+  if (!expiresAt) return null;
+  const ms = timeOf(expiresAt) - Date.now();
+  if (!ms || ms > 5 * DAY_MS) return null;
+  const expired = ms <= 0;
+  const dias = Math.ceil(ms / DAY_MS);
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${
+        expired
+          ? "text-(--sc-red) bg-(--sc-red)/10 border-(--sc-red)/45"
+          : "text-(--sc-yellow) bg-(--sc-yellow)/10 border-(--sc-yellow)/45"
+      }`}
+      title={`Link válido até ${fmtDateTime(expiresAt)}. Use "Regenerar link" para renovar.`}
+    >
+      <Link2Off className="h-3 w-3" />
+      {expired ? "Link expirado" : dias <= 1 ? "Link expira hoje" : `Link expira em ${dias} dias`}
+    </span>
+  );
+}
+
+function ImplantationDialog({
+  row,
+  onClose,
+  onSave,
+}: {
+  row: Row | null;
+  onClose: () => void;
+  onSave: (checklist: Record<ImplantationItem, boolean>) => Promise<void>;
+}) {
+  const [check, setCheck] = useState<Record<ImplantationItem, boolean>>(
+    () => Object.fromEntries(IMPLANTATION_ITEMS.map((k) => [k, false])) as Record<ImplantationItem, boolean>,
+  );
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (row) {
+      setCheck(
+        Object.fromEntries(IMPLANTATION_ITEMS.map((k) => [k, !!row.implantation_checklist?.[k]])) as Record<
+          ImplantationItem,
+          boolean
+        >,
+      );
+    }
+  }, [row]);
+  const feitos = IMPLANTATION_ITEMS.filter((k) => check[k]).length;
+  return (
+    <Dialog open={!!row} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Checklist de implantação</DialogTitle>
+          <DialogDescription>
+            {row?.client_name}: marque o que a equipe já fez. Com tudo marcado, o processo fica como implantado.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2.5 py-2">
+          {IMPLANTATION_ITEMS.map((k) => (
+            <label key={k} className="flex items-start gap-2.5 text-sm cursor-pointer">
+              <Checkbox
+                checked={check[k]}
+                onCheckedChange={(c) => setCheck((p) => ({ ...p, [k]: c === true }))}
+                className="mt-0.5"
+              />
+              <span>{IMPLANTATION_LABELS[k]}</span>
+            </label>
+          ))}
         </div>
-      </div>
-      <Button variant="default" size="sm" className="w-full gap-1.5" onClick={onView}>
-        <Eye className="h-3.5 w-3.5" /> Ver detalhes
-      </Button>
-    </CardShell>
+        <DialogFooter className="items-center sm:justify-between gap-2">
+          <span className="text-xs text-muted-foreground">
+            {feitos}/{IMPLANTATION_ITEMS.length} itens
+          </span>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true);
+                try {
+                  await onSave(check);
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              {saving ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

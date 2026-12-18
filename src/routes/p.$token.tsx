@@ -41,6 +41,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Combobox } from "@/components/ui/combobox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { TutorialVideoButton } from "@/components/parametrizacao/tutorial-video";
 import {
   CFOP_OPTIONS,
   CSOSN_MEI_OPTIONS,
@@ -1383,14 +1384,20 @@ function PublicForm() {
                 obrigatórios.
               </p>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={backToSelect}
-              className="gap-1.5 shrink-0 cursor-pointer border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-none"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 text-slate-500" /> Voltar
-            </Button>
+            <div className="flex items-center gap-2 shrink-0">
+              <TutorialVideoButton
+                modules={Array.isArray(modulesSelected) ? modulesSelected : []}
+                className="gap-1.5 cursor-pointer border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-none"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={backToSelect}
+                className="gap-1.5 shrink-0 cursor-pointer border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-none"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-slate-500" /> Voltar
+              </Button>
+            </div>
           </header>
 
           {empresaSubmitted && missingLabels.length > 0 && (
@@ -1493,6 +1500,7 @@ function PublicForm() {
                 <><Check className="h-3 w-3 text-emerald-600" /> Salvo {savedAt.toLocaleTimeString("pt-BR")}</>
               ) : null}
             </div>
+            <TutorialVideoButton modules={safeModules} className="gap-1.5" />
             <HelpMobileTrigger entry={helpEntry} />
             <Button variant="outline" size="sm" onClick={backToGlobal} className="gap-1.5">
               <ArrowLeft className="h-3.5 w-3.5" />
